@@ -3,13 +3,14 @@
 用法: python3 scan.py [往回抓的日曆天數，預設 100]
 """
 import json, re, sys, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta, datetime, timezone
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (low-point-hunter scan)"}
 
 def fetch_json(url):
     req = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=45) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
 def num(s):
@@ -60,19 +61,37 @@ def tpex_day(d):
         ["代號"], ["名稱"], ["收盤"], ["最低"], ["最高"],
         ["成交股數"], ["成交金額(元)", "成交金額"])
 
+def fetch_day(d):
+    """抓單日上市+上櫃；TPEx 單日約需 30 秒，必須平行抓各日。"""
+    day_rows = {}
+    for fn in (twse_day, tpex_day):
+        for attempt in (1, 2):
+            try:
+                day_rows.update(fn(d)); break
+            except Exception as e:
+                print(d, fn.__name__, "fail", attempt, e, flush=True)
+                if attempt == 1: time.sleep(2)
+    return d, day_rows
+
 def main():
     days_back = int(sys.argv[1]) if len(sys.argv) > 1 else 100
     series = {}   # code -> {name, rows:[(date, close, low, high, volume, value)]}
     today = date.today()
+    dates = [today - timedelta(days=i) for i in range(days_back, -1, -1)
+             if (today - timedelta(days=i)).weekday() < 5]
+    results = {}
+    done = 0
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        futures = [ex.submit(fetch_day, d) for d in dates]
+        for fut in as_completed(futures):
+            d, day_rows = fut.result()
+            results[d] = day_rows
+            done += 1
+            if done % 10 == 0 or done == len(dates):
+                print(f"fetched {done}/{len(dates)} days", flush=True)
     got_days = 0
-    for i in range(days_back, -1, -1):
-        d = today - timedelta(days=i)
-        if d.weekday() >= 5: continue
-        day_rows = {}
-        for fn in (twse_day, tpex_day):
-            try: day_rows.update(fn(d))
-            except Exception as e: print(d, fn.__name__, "fail", e)
-            time.sleep(0.6)
+    for d in dates:
+        day_rows = results.get(d) or {}
         if len(day_rows) < 500:  # 非交易日或資料未出
             continue
         got_days += 1
