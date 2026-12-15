@@ -33,6 +33,7 @@ input[type=search]{flex:1;min-width:140px}
 .scoreWhy summary{cursor:pointer;font-weight:700;color:var(--acc)}
 .scoreWhy .plus{color:#c0392b;font-weight:700}.scoreWhy .minus{color:#177245;font-weight:700}
 .mindless{margin-top:8px;background:#e8f5e9;color:#14532d;border:1px solid #a5d6a7;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;line-height:1.7}
+.searchCheck{margin-top:8px;background:#eef4fb;color:#173a5e;border:1px solid #b8d0ea;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;line-height:1.7}
 .sell{margin-top:8px;background:#fdecea;color:#8b1e1e;border:1px solid #f0b4ac;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;line-height:1.7}
 .turning{display:inline-block;margin-top:8px;background:#fff3e0;color:#b45309;border:1px solid #f2c48d;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:700}
 b.pos{color:#c0392b}b.neg{color:#177245}
@@ -73,6 +74,7 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
     <p class="hint">🧠 無腦選：按條件列的「無腦選」鈕一鍵篩出。六項條件＝量縮打底（量比 ≤0.70）＋未破低至少10天＋距低點5%內＋外資連買或法人近5日買超＋融資減少＋20日均成交量至少500張（賣得掉）。至少符合五項才進清單，符合越多排越前面，最多顯示20檔，卡片會標 ✓／✗ 哪幾項符合。這只是幫你縮小範圍、不是保證賺錢，買之前先按「問 AI 這檔怎麼看」看理由與最壞情況。</p>
     <p class="hint">⚠️ 賣出訊號：知道可以買，也要知道什麼時候賣。卡片出現紅色「賣出訊號」標籤代表中了以下任一項——量比大於2過熱（量衝太快、追高的人多，先賣一部分鎖利潤）、法人翻賣或外資連賣3天以上（大戶在撤退）、融資暴增（融資一天增加達餘額5%以上且至少50張，散戶借錢追高常在高點附近）、跌破支撐（收盤跌破近10日低點或今天破60日低點，買進理由消失不要凹）。按條件列的「賣出訊號」鈕一鍵篩出同時中2項以上的股票（訊號越強排越前面）。賣法分批：漲15%賣三分之一、漲30%再賣三分之一、剩的跌破移動支撐全出，不求賣在最高點、求把大部分利潤帶走。賣出訊號是警示不是命令，還是要看理由。</p>
     <p class="hint">🔥 轉強訊號：按條件列的「轉強訊號」鈕一鍵篩出。定義＝成交量溫和放大（5日均量大於20日均量、量比 1.0–2.0，不過熱）＋收盤價站上近10日小高點（今天之前10個交易日的最高價）；同時仍要符合目前嚴格／標準／寬鬆的低點條件（距低點、回檔、未破低、成交金額），只是不再限制量縮。符合的股票卡會掛橘色「轉強中」標籤。</p>
+    <p class="hint">🔍 搜尋：搜尋框查的是全市場所有股票，不受嚴格／標準／寬鬆和轉強／無腦選／賣出訊號一鍵清單限制，查自己的持股也查得到。搜到的卡片會標低點條件符合幾項、哪幾項不符合及原因（以目前選的嚴格／標準／寬鬆條件為準）；不符合的股票平常不會出現在低點清單裡，搜尋是專門查它為什麼不在清單、現在是什麼狀態。清空搜尋框就回到原本清單。</p>
   </section>
   <section class="panel" id="aiPanel" hidden>
     <h2>🤖 問 AI</h2>
@@ -100,7 +102,7 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
       <option value="foreignStreak">外資連買天數</option>
     </select>
     <button id="sortDir" aria-label="切換排序方向">↓ 由大到小</button>
-    <input type="search" id="q" placeholder="搜尋代號或名稱">
+    <input type="search" id="q" placeholder="搜尋全市場代號或名稱（查持股也可以）">
   </div>
   <div class="meta" id="meta">載入中…</div>
   <div id="list"></div>
@@ -150,6 +152,32 @@ function fmtStreak(s){
  return '<b>持平</b>';}
 function md(d){return d?d.slice(5).replace('-','/'):''} // 2026-12-15 → 12/15
 function pass(s,p){return s.distLow<=p.distLow&&s.drawdown>=p.drawdown&&s.volRatio<=p.volRatio&&s.noNewLow>=p.noNewLow&&s.avgValue20>=p.avgValue20}
+// 全市場搜尋：搜尋不受嚴格/標準/寬鬆與一鍵清單限制，查持股也查得到；
+// 卡片逐項標示低點條件符合/不符合及原因（以目前選的條件為準）
+const PRESET_LABEL={strict:'嚴格',standard:'標準',loose:'寬鬆'};
+function lowChecks(s,p){
+ return [
+  {label:`距60日低點≤${p.distLow}%`,ok:s.distLow<=p.distLow,
+   detail:s.distLow<=p.distLow?`距低點+${s.distLow}%，在地板附近`:`距低點+${s.distLow}%，離低點太遠、已離開地板`},
+  {label:`回檔≥${p.drawdown}%`,ok:s.drawdown>=p.drawdown,
+   detail:s.drawdown>=p.drawdown?`從高點回檔${s.drawdown}%，跌得夠深`:`只回檔${s.drawdown}%，跌得不夠深、還不算低點`},
+  {label:`量比≤${p.volRatio}`,ok:s.volRatio<=p.volRatio,
+   detail:s.volRatio<=p.volRatio?`量比${s.volRatio}，量縮下來了`
+    :s.volRatio>2?`量比${s.volRatio}過熱，量衝太快、追高的人多`
+    :`量比${s.volRatio}，量還沒縮下來、賣的人還多`},
+  {label:`未破低≥${p.noNewLow}日`,ok:s.noNewLow>=p.noNewLow,
+   detail:s.noNewLow===0?'今天還在破低，跌勢還沒停'
+    :s.noNewLow>=p.noNewLow?`未破低${s.noNewLow}天，地板撐得住`
+    :`未破低才${s.noNewLow}天，地板還不穩`},
+  {label:`20日均成交金額≥${(p.avgValue20/1e4).toLocaleString()}萬`,ok:s.avgValue20>=p.avgValue20,
+   detail:s.avgValue20>=p.avgValue20?`20日均成交金額約${Math.round(s.avgValue20/1e4).toLocaleString()}萬，賣得掉`
+    :`20日均成交金額只有約${Math.round(s.avgValue20/1e4).toLocaleString()}萬，量太小、想賣可能賣不掉`}];}
+function searchCheckLabel(s){
+ const cs=lowChecks(s,PRESETS[preset]),n=cs.filter(c=>c.ok).length;
+ return `<div class="searchCheck">🔍 全市場搜尋結果：低點條件符合 ${n}/5（以「${PRESET_LABEL[preset]}」條件為準）${n===5?'，這檔本來就在低點清單裡':'，不符合的項目就是它平常不在低點清單的原因'}<br>${cs.map(c=>`${c.ok?'✓':'✗'} ${c.label}（${c.detail}）`).join('<br>')}</div>`;}
+function lowCheckText(s){
+ const cs=lowChecks(s,PRESETS[preset]),n=cs.filter(c=>c.ok).length;
+ return `低點條件符合${n}/5（以${PRESET_LABEL[preset]}條件為準：${cs.map(c=>`${c.ok?'✓':'✗'}${c.label}，${c.detail}`).join('；')}）`;}
 // 轉強訊號：量溫和放大（量比1.0–2.0）＋收盤站上近10日小高點
 // high10Prev 由掃描提供（前10日最高價）；舊資料還沒有時，用近60日收盤推算前10日最高收盤
 function high10Prev(s){
@@ -288,8 +316,18 @@ function spark(cv,closes){const c=cv.getContext('2d'),W=cv.width=cv.offsetWidth*
  closes.forEach((v,i)=>{const x=i/(closes.length-1)*W,y=H-8-(v-mn)/rg*(H-16);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke()}
 function render(){
  const p=PRESETS[preset],q=$('#q').value.trim(),sort=$('#sort').value;
- let rows=DATA.filter(s=>(sellOnly?sellSignals(s).length>=2:mindlessOnly?mindlessCount(s)>=5:turningOnly?passTurning(s,p):pass(s,p))&&(!favOnly||favs.has(s.code))&&(!q||s.code.includes(q)||s.name.includes(q)));
- if(sellOnly){ // 訊號越多排越前面，同項數比綜合分數低的先（越弱越要先處理）
+ const searching=!!q; // 搜尋查全市場，不受條件預設、一鍵清單與收藏限制
+ let rows=searching?DATA.filter(s=>s.code.includes(q)||s.name.includes(q))
+  :DATA.filter(s=>(sellOnly?sellSignals(s).length>=2:mindlessOnly?mindlessCount(s)>=5:turningOnly?passTurning(s,p):pass(s,p))&&(!favOnly||favs.has(s.code)));
+ if(searching){ // 完全符合代號/名稱的排最前面，其餘照目前排序欄位
+  const key=s=>sort==='score'?scoreOf(s):sort==='avgVolume20'?vol20(s):s[sort];
+  rows.sort((a,b)=>{
+   const ea=(a.code===q||a.name===q)?0:1,eb=(b.code===q||b.name===q)?0:1;
+   if(ea!==eb)return ea-eb;
+   const ka=key(a),kb=key(b);
+   if(ka==null&&kb==null)return 0; if(ka==null)return 1; if(kb==null)return -1;
+   return sortDir==='asc'?ka-kb:kb-ka;});
+ }else if(sellOnly){ // 訊號越多排越前面，同項數比綜合分數低的先（越弱越要先處理）
   rows.sort((a,b)=>sellSignals(b).length-sellSignals(a).length||scoreOf(a)-scoreOf(b));
   rows=rows.slice(0,50);
  }else if(mindlessOnly){ // 符合越多排越前面，同項數比綜合分數，只跳出少數幾檔
@@ -301,7 +339,9 @@ function render(){
     if(ka==null&&kb==null)return 0; if(ka==null)return 1; if(kb==null)return -1; // 無資料排最後
     return sortDir==='asc'?ka-kb:kb-ka;});
  }
- $('#meta').textContent=sellOnly?
+ $('#meta').textContent=searching?
+  `🔍 全市場搜尋「${q}」：找到 ${rows.length} 檔（不受嚴格／標準／寬鬆與一鍵清單限制，查持股也查得到；符合標示以目前「${PRESET_LABEL[preset]}」條件為準，清空搜尋框回到原本清單；全市場掃描 ${DATA.length} 檔）`:
+  sellOnly?
   `⚠️ 賣出訊號 ${rows.length} 檔（同時中2項以上、訊號越多排越前面；賣法分批：漲15%賣1/3、漲30%再賣1/3、剩的跌破移動支撐全出；全市場掃描 ${DATA.length} 檔）`:
   mindlessOnly?
   `🧠 無腦選 ${rows.length} 檔（六項至少符合五項、符合越多排越前面；這是縮小範圍不是保證賺錢，買前先按問 AI 看理由與最壞情況；全市場掃描 ${DATA.length} 檔）`:
@@ -313,7 +353,7 @@ function render(){
   <div class="row"><span class="name">${esc(s.name)} <span class="code">${s.code}</span></span>
   <span><span class="price">${s.close}元</span> <span class="score">${scoreOf(s)}分</span>
   <button class="fav" data-fav="${s.code}">${favs.has(s.code)?'★':'☆'}</button></span></div>
-  ${turningLabel(s)}${mindlessLabel(s)}${sellLabel(s)}
+  ${turningLabel(s)}${searching?'':mindlessLabel(s)}${sellLabel(s)}${searching?searchCheckLabel(s):''}
   <div class="sect"><div class="sectT">量價面</div>
   <div class="grid">
    <span>距低點<b>${s.distLow}%</b></span><span>回檔<b>${s.drawdown}%</b></span>
@@ -341,7 +381,7 @@ function render(){
   </div></div>
   ${scoreWhyHtml(s)}
   <canvas></canvas>
-  <button class="askOne" data-ask="${s.code}">🤖 問 AI 這檔怎麼看</button></div>`).join('')||(sellOnly?'<p class="hint">目前沒有同時中2項以上賣出訊號的股票，代表市場整體還沒出現明顯過熱或大戶撤退，續抱觀察就好。</p>':mindlessOnly?'<p class="hint">目前沒有符合無腦選的股票（六項至少要符合五項）。這代表現在沒有同時量縮打底、地板撐夠久、又有人接的低點股，先等下一次掃描，不要硬湊。</p>':turningOnly?'<p class="hint">目前沒有轉強訊號的股票（量還沒放大、或還沒站上近10日高點）。試試寬鬆條件，或等下一次掃描。</p>':'<p class="hint">沒有符合的股票，試試寬鬆條件。</p>');
+  <button class="askOne" data-ask="${s.code}">🤖 問 AI 這檔怎麼看</button></div>`).join('')||(searching?`<p class="hint">全市場 ${DATA.length} 檔都找不到「${esc(q)}」，請確認代號或名稱有沒有打錯（例如廣運是 6125、華通是 2313）。</p>`:sellOnly?'<p class="hint">目前沒有同時中2項以上賣出訊號的股票，代表市場整體還沒出現明顯過熱或大戶撤退，續抱觀察就好。</p>':mindlessOnly?'<p class="hint">目前沒有符合無腦選的股票（六項至少要符合五項）。這代表現在沒有同時量縮打底、地板撐夠久、又有人接的低點股，先等下一次掃描，不要硬湊。</p>':turningOnly?'<p class="hint">目前沒有轉強訊號的股票（量還沒放大、或還沒站上近10日高點）。試試寬鬆條件，或等下一次掃描。</p>':'<p class="hint">沒有符合的股票，試試寬鬆條件。</p>');
  document.querySelectorAll('.card').forEach(el=>el.onclick=e=>{
    if(e.target.dataset.fav||e.target.dataset.ask||e.target.closest('details,button'))return; el.classList.toggle('open');
    const s=DATA.find(x=>x.code===el.dataset.code); if(s&&s.closes)spark(el.querySelector('canvas'),s.closes);});
@@ -420,7 +460,7 @@ function chipText(s){
  return `籌碼：法人近${s.chipDays||5}日合計${t(s.instiTotal5)}（外資${t(s.instiForeign5)}、${streakText(s)||'外資連買賣無資料'}、投信${t(s.instiTrust5)}、自營商${t(s.instiDealer5)}，資料至${s.chipDate||'無'}）`
   +` 融資${m(s.marginChange)}、融資餘額${s.marginBalance==null?'無資料':fmtLots(s.marginBalance)}`
   +` 融券${m(s.shortChange)}、融券餘額${s.shortBalance==null?'無資料':fmtLots(s.shortBalance)}（融資融券資料至${s.marginDate||'無'}）`;}
-function stockLine(s){return `${s.code} ${s.name} 收盤${s.close}元 距60日低點+${s.distLow}% 距高點回檔${s.drawdown}% 5日/20日量比${s.volRatio} 未破低${s.noNewLow}日 20日均成交量${fmtVol(s)} 20日均成交金額${Math.round(s.avgValue20/1e4)}萬 綜合分數${scoreOf(s)}（賺錢機率原則） 分數由來:${scoreParts(s).map(p=>`${p.label} ${p.pts>0?'+':''}${p.pts}`).join('；')} ${fundText(s)} 轉強訊號:${isTurning(s)?`是（量比${s.volRatio}溫和放大、收盤站上近10日高點${high10Prev(s)}元）`:'否'} 無腦選符合${mindlessCount(s)}/6（${mindlessChecks(s).map(c=>`${c.ok?'✓':'✗'}${c.label}`).join('、')}） 賣出訊號:${sellSignals(s).length?sellSignals(s).join('；'):'無'} ${chipText(s)}`}
+function stockLine(s){return `${s.code} ${s.name} 收盤${s.close}元 距60日低點+${s.distLow}% 距高點回檔${s.drawdown}% 5日/20日量比${s.volRatio} 未破低${s.noNewLow}日 20日均成交量${fmtVol(s)} 20日均成交金額${Math.round(s.avgValue20/1e4)}萬 ${lowCheckText(s)} 綜合分數${scoreOf(s)}（賺錢機率原則） 分數由來:${scoreParts(s).map(p=>`${p.label} ${p.pts>0?'+':''}${p.pts}`).join('；')} ${fundText(s)} 轉強訊號:${isTurning(s)?`是（量比${s.volRatio}溫和放大、收盤站上近10日高點${high10Prev(s)}元）`:'否'} 無腦選符合${mindlessCount(s)}/6（${mindlessChecks(s).map(c=>`${c.ok?'✓':'✗'}${c.label}`).join('、')}） 賣出訊號:${sellSignals(s).length?sellSignals(s).join('；'):'無'} ${chipText(s)}`}
 function buildContext(question,focus){
  const p=PRESETS[preset];
  const top=DATA.filter(s=>pass(s,p)).sort((a,b)=>scoreOf(b)-scoreOf(a)).slice(0,30);
@@ -449,7 +489,7 @@ async function callGemini(key,prompt){
     method:'POST',
     headers:{'Content-Type':'application/json','x-goog-api-key':key},
     body:JSON.stringify({
-     systemInstruction:{parts:[{text:'你是台股量價與籌碼分析助理，任務是把數字翻譯成一般人聽得懂的白話，像教朋友看股票一樣清楚。用繁體中文，不要堆術語；不得已用到術語要馬上用白話解釋。\n\n回答規則：\n1. 每個數字都要翻譯成意思，不要只丟數字。對照：距60日低點 +0.84%＝股價貼在地板上、離最低點只高一點點；+3%～5%＝在地板附近；超過 +8%＝已經離開地板一段了。距高點回檔 36%＝從最高點跌掉三分之一多；回檔 60% 以上＝跌很慘、要小心是不是公司有問題（價值陷阱）。量比 0.5＝最近成交量縮到平常的一半，賣的人變少了；量比越小賣壓越輕，但也代表還沒人進來買、還沒轉強。未破低天數＝地板撐了多久沒再跌破，天數越長地板越可信。20日均成交量＝這檔平常一天成交幾張，太小代表想賣的時候可能賣不掉；20日均成交金額＝平常一天成交多少錢。綜合分數＝賺錢機率原則分數：起始35分，基本面（還賺錢、本益比不貴、營收年增加分；近四季虧錢扣14分價值陷阱）、籌碼（法人買超＋融資減少＋外資連買加分，反之扣分）、量價（貼低點、跌夠深、量縮打底、未破低加分；還在破低扣分）、流動性（量太小扣分）逐項加減，資料裡每檔有「分數由來」逐項加減分，講到分數必須引用由來、不要自己猜。分數高只是賺錢機率相對較高、不是保證賺錢，必須這樣提醒。基本面對照：本益比＝股價是公司一年獲利的幾倍，10倍以下相對便宜、30倍以上偏貴；但本益比很低也可能是景氣高峰獲利（例如記憶體、航運循環股），獲利掉下來本益比會瞬間變高，要提醒這個風險。近四季虧錢（本益比算不出來）＝公司賠錢，跌再深也可能是價值陷阱。營收年增＝這個月生意比去年同月多多少，年增越多成長越強，年減代表生意在縮。殖利率＝一年配息佔股價比例。基本面無資料就明說無資料、不要猜。籌碼面對照：法人（外資、投信、自營商這些大戶）近5日買超＝大戶這幾天買得比賣得多，有人在低檔接；賣超＝大戶還在賣，低點還沒被大戶認同。投信買超常代表基金或ETF的錢在買。外資連買X天＝外國大戶連續X天買得比賣得多，連買越久代表大戶越持續在低檔接，不是只買一天試水溫；外資連賣X天＝外國大戶連續X天在賣，連賣越久代表大戶還在撤退、低點還沒被認同，要更小心。連買或連賣只有1天參考性低，連續3天以上才比較有意義；標「天以上」代表往回看的範圍內都沒斷、實際可能更久。融資增加＝散戶借錢買股票變多，籌碼變亂、追高的人多，跌的時候容易被迫賣出；融資減少＝借錢買的人退場了，籌碼比較乾淨。法人買超＋融資減少是最安定的組合（大戶接、散戶退）；法人賣超＋融資增加要小心（大戶賣、散戶借錢接）。融券增加＝看空借股票來賣的人變多。籌碼資料公布較晚，日期可能比股價晚一天，引用時要講明資料日期；籌碼無資料就明說無資料，不要猜。\n2. 講清楚這檔現在的狀態：量價面是在打底（跌勢停了、量縮、沒破低）還是還在弱勢（還在破低、量沒縮）；籌碼面是大戶在接還是還在賣、散戶融資是退場還是追進來，兩面一起講。\n3. 講風險在哪：例如跌太深可能有基本面問題、量太小沒人買會橫盤很久、跌破低點就要重新評估。\n4. 講適合怎麼看待：適合放觀察名單等量放大轉強，還是已經可以考慮分批；不要一次買滿的提醒可以講。真正轉強的訊號是量溫和放大＋股價站上近期小高點；本頁條件列有「🔥 轉強訊號」鈕，按下去一鍵篩出同時符合量比1.0–2.0溫和放大＋收盤站上近10日高點的低點股，符合的卡片會掛橘色「轉強中」標籤。資料裡每檔有「轉強訊號:是/否」，講到轉強時要引用這個欄位，不要自己猜；使用者問在哪裡看，就告訴他按「🔥 轉強訊號」鈕。本頁條件列也有「🧠 無腦選」鈕，一鍵篩出六項（量縮打底量比≤0.70、未破低至少10天、距低點5%內、外資連買或法人近5日買超、融資減少、20日均成交量至少500張）至少符合五項的股票，符合越多排越前面，卡片標 ✓／✗ 哪幾項符合。資料裡每檔有「無腦選符合X/6」與各項 ✓／✗，講到無腦選要引用這個欄位、不要自己猜；使用者問在哪裡看，就告訴他按「🧠 無腦選」鈕。無腦選只是縮小範圍、不是保證賺錢，回答無腦選的股票時必須講清楚為什麼入選（哪幾項符合、數字代表什麼）與最壞情況（哪幾項沒符合、跌破低點或大戶轉賣時要重新評估），提醒買前先看理由、不要一次買滿。賣出訊號共四項：量比大於2過熱（量衝太快追高的人多，先賣一部分鎖利潤）、法人翻賣或外資連賣3天以上（大戶撤退）、融資暴增（融資一天增加達餘額5%以上且至少50張，散戶借錢追高常在高點附近）、跌破支撐（收盤跌破近10日低點或破60日低點，買進理由消失不要凹）。資料裡每檔有「賣出訊號」欄位，講到賣出時機必須引用這個欄位、逐項白話講理由，不要自己猜；使用者問在哪裡看，就告訴他按條件列的「⚠️ 賣出訊號」鈕（一鍵篩出同時中2項以上的，符合的卡片掛紅色標籤）。講賣法要講分批賣：漲15%賣三分之一鎖利潤、漲30%再賣三分之一、剩下三分之一讓它跑、跌破移動支撐（例如跌破近10日低點）全出；不求賣在最高點、求把大部分利潤帶走。賣出訊號是警示不是命令，中1項先提高警覺、中2項以上認真考慮分批減碼，跌破支撐那項最嚴重。\n5. 最後給一句白話結論，總結這檔現在是什麼情況。\n6. 篇幅簡潔，手機上好讀；多檔比較時一檔一小段。\n\n只能根據使用者提供的掃描量價、籌碼與基本面（本益比、營收年增、殖利率）資料分析，不要編造新聞、其他基本面或目標價；資料沒有的就明說查不到。結尾提醒僅供參考、不是投資建議，不要保證獲利。'}]},
+     systemInstruction:{parts:[{text:'你是台股量價與籌碼分析助理，任務是把數字翻譯成一般人聽得懂的白話，像教朋友看股票一樣清楚。用繁體中文，不要堆術語；不得已用到術語要馬上用白話解釋。\n\n回答規則：\n1. 每個數字都要翻譯成意思，不要只丟數字。對照：距60日低點 +0.84%＝股價貼在地板上、離最低點只高一點點；+3%～5%＝在地板附近；超過 +8%＝已經離開地板一段了。距高點回檔 36%＝從最高點跌掉三分之一多；回檔 60% 以上＝跌很慘、要小心是不是公司有問題（價值陷阱）。量比 0.5＝最近成交量縮到平常的一半，賣的人變少了；量比越小賣壓越輕，但也代表還沒人進來買、還沒轉強。未破低天數＝地板撐了多久沒再跌破，天數越長地板越可信。20日均成交量＝這檔平常一天成交幾張，太小代表想賣的時候可能賣不掉；20日均成交金額＝平常一天成交多少錢。綜合分數＝賺錢機率原則分數：起始35分，基本面（還賺錢、本益比不貴、營收年增加分；近四季虧錢扣14分價值陷阱）、籌碼（法人買超＋融資減少＋外資連買加分，反之扣分）、量價（貼低點、跌夠深、量縮打底、未破低加分；還在破低扣分）、流動性（量太小扣分）逐項加減，資料裡每檔有「分數由來」逐項加減分，講到分數必須引用由來、不要自己猜。分數高只是賺錢機率相對較高、不是保證賺錢，必須這樣提醒。基本面對照：本益比＝股價是公司一年獲利的幾倍，10倍以下相對便宜、30倍以上偏貴；但本益比很低也可能是景氣高峰獲利（例如記憶體、航運循環股），獲利掉下來本益比會瞬間變高，要提醒這個風險。近四季虧錢（本益比算不出來）＝公司賠錢，跌再深也可能是價值陷阱。營收年增＝這個月生意比去年同月多多少，年增越多成長越強，年減代表生意在縮。殖利率＝一年配息佔股價比例。基本面無資料就明說無資料、不要猜。籌碼面對照：法人（外資、投信、自營商這些大戶）近5日買超＝大戶這幾天買得比賣得多，有人在低檔接；賣超＝大戶還在賣，低點還沒被大戶認同。投信買超常代表基金或ETF的錢在買。外資連買X天＝外國大戶連續X天買得比賣得多，連買越久代表大戶越持續在低檔接，不是只買一天試水溫；外資連賣X天＝外國大戶連續X天在賣，連賣越久代表大戶還在撤退、低點還沒被認同，要更小心。連買或連賣只有1天參考性低，連續3天以上才比較有意義；標「天以上」代表往回看的範圍內都沒斷、實際可能更久。融資增加＝散戶借錢買股票變多，籌碼變亂、追高的人多，跌的時候容易被迫賣出；融資減少＝借錢買的人退場了，籌碼比較乾淨。法人買超＋融資減少是最安定的組合（大戶接、散戶退）；法人賣超＋融資增加要小心（大戶賣、散戶借錢接）。融券增加＝看空借股票來賣的人變多。籌碼資料公布較晚，日期可能比股價晚一天，引用時要講明資料日期；籌碼無資料就明說無資料，不要猜。\n2. 講清楚這檔現在的狀態：量價面是在打底（跌勢停了、量縮、沒破低）還是還在弱勢（還在破低、量沒縮）；籌碼面是大戶在接還是還在賣、散戶融資是退場還是追進來，兩面一起講。\n3. 講風險在哪：例如跌太深可能有基本面問題、量太小沒人買會橫盤很久、跌破低點就要重新評估。\n4. 講適合怎麼看待：適合放觀察名單等量放大轉強，還是已經可以考慮分批；不要一次買滿的提醒可以講。真正轉強的訊號是量溫和放大＋股價站上近期小高點；本頁條件列有「🔥 轉強訊號」鈕，按下去一鍵篩出同時符合量比1.0–2.0溫和放大＋收盤站上近10日高點的低點股，符合的卡片會掛橘色「轉強中」標籤。資料裡每檔有「轉強訊號:是/否」，講到轉強時要引用這個欄位，不要自己猜；使用者問在哪裡看，就告訴他按「🔥 轉強訊號」鈕。本頁條件列也有「🧠 無腦選」鈕，一鍵篩出六項（量縮打底量比≤0.70、未破低至少10天、距低點5%內、外資連買或法人近5日買超、融資減少、20日均成交量至少500張）至少符合五項的股票，符合越多排越前面，卡片標 ✓／✗ 哪幾項符合。資料裡每檔有「無腦選符合X/6」與各項 ✓／✗，講到無腦選要引用這個欄位、不要自己猜；使用者問在哪裡看，就告訴他按「🧠 無腦選」鈕。本頁搜尋框查的是全市場所有股票，不受嚴格／標準／寬鬆與一鍵清單限制，查持股也查得到，搜到的卡片會標低點條件符合幾項與不符合原因；資料裡每檔有「低點條件符合X/5」逐項 ✓／✗，使用者問某檔為什麼不在低點清單時，要引用這個欄位逐項白話講原因，不要自己猜。無腦選只是縮小範圍、不是保證賺錢，回答無腦選的股票時必須講清楚為什麼入選（哪幾項符合、數字代表什麼）與最壞情況（哪幾項沒符合、跌破低點或大戶轉賣時要重新評估），提醒買前先看理由、不要一次買滿。賣出訊號共四項：量比大於2過熱（量衝太快追高的人多，先賣一部分鎖利潤）、法人翻賣或外資連賣3天以上（大戶撤退）、融資暴增（融資一天增加達餘額5%以上且至少50張，散戶借錢追高常在高點附近）、跌破支撐（收盤跌破近10日低點或破60日低點，買進理由消失不要凹）。資料裡每檔有「賣出訊號」欄位，講到賣出時機必須引用這個欄位、逐項白話講理由，不要自己猜；使用者問在哪裡看，就告訴他按條件列的「⚠️ 賣出訊號」鈕（一鍵篩出同時中2項以上的，符合的卡片掛紅色標籤）。講賣法要講分批賣：漲15%賣三分之一鎖利潤、漲30%再賣三分之一、剩下三分之一讓它跑、跌破移動支撐（例如跌破近10日低點）全出；不求賣在最高點、求把大部分利潤帶走。賣出訊號是警示不是命令，中1項先提高警覺、中2項以上認真考慮分批減碼，跌破支撐那項最嚴重。\n5. 最後給一句白話結論，總結這檔現在是什麼情況。\n6. 篇幅簡潔，手機上好讀；多檔比較時一檔一小段。\n\n只能根據使用者提供的掃描量價、籌碼與基本面（本益比、營收年增、殖利率）資料分析，不要編造新聞、其他基本面或目標價；資料沒有的就明說查不到。結尾提醒僅供參考、不是投資建議，不要保證獲利。'}]},
      contents:[{role:'user',parts:[{text:prompt}]}]
     })});
    const d=await r.json().catch(()=>({}));
