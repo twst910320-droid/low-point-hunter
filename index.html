@@ -11,10 +11,12 @@
 :root{--bg:#f4f6f3;--card:#fff;--ink:#1c2a1e;--mut:#5c6b5e;--acc:#177245;--line:#dde5dc}
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink)}
 header{background:#14532d;color:#fff;padding:16px}header h1{margin:0;font-size:22px}header p{margin:4px 0 0;font-size:13px;opacity:.85}
+#aiStatus{margin-top:8px;font-size:13px;font-weight:700}
 main{max-width:760px;margin:0 auto;padding:12px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 button,select,input{font-size:15px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
 button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+button.primary{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:700}
 input[type=search]{flex:1;min-width:140px}
 .meta{font-size:13px;color:var(--mut);margin:6px 2px 10px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px}
@@ -27,11 +29,37 @@ input[type=search]{flex:1;min-width:140px}
 canvas{width:100%;height:90px;display:none;margin-top:8px}
 .card.open canvas{display:block}
 .hint{font-size:13px;color:var(--mut);line-height:1.6}
+.askOne{margin-top:10px;font-size:14px;padding:7px 10px;color:var(--acc);font-weight:700}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.panel h2{margin:0 0 6px;font-size:17px}
+.keyRow{display:flex;gap:8px}.keyRow input{flex:1;min-width:0}
+#chatLog{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow:auto;margin:10px 0}
+.msg{padding:10px 12px;border-radius:12px;line-height:1.6;font-size:15px;white-space:pre-wrap;word-break:break-word}
+.msg.me{align-self:flex-end;background:#dcf0e3;max-width:88%}
+.msg.ai{align-self:flex-start;background:#f0f3ef;max-width:94%}
+.msg.sys{align-self:stretch;background:#fff7e0;color:#6b5a1e;font-size:14px}
+.chatRow{display:flex;gap:8px}.chatRow input{flex:1;min-width:0}
+.small{font-size:13px;padding:7px 10px}
 </style>
 </head>
 <body>
-<header><h1>🎯 低點獵手</h1><p>量縮、不再破低的低點股票清單</p></header>
+<header><h1>🎯 低點獵手</h1><p>量縮、不再破低的低點股票清單</p><div id="aiStatus">⚪ AI 未設定金鑰</div></header>
 <main>
+  <section class="panel" id="aiPanel">
+    <h2>🤖 問 AI</h2>
+    <p class="hint">Gemini AI 金鑰設定：金鑰只存在你手機瀏覽器本機（localStorage），不寫進程式碼、不上傳 GitHub。沒設定金鑰或 AI 異常時會在下方明示原因。AI 只根據本頁掃描到的量價資料回答，新聞／基本面查不到會明說，僅供參考、不是投資建議。</p>
+    <div class="keyRow">
+      <input type="password" id="geminiKey" placeholder="貼上 Gemini AI 金鑰" autocomplete="off">
+      <button class="primary" id="saveKey">儲存</button>
+      <button id="clearKey">清除</button>
+    </div>
+    <div id="chatLog"></div>
+    <div class="chatRow">
+      <input type="text" id="chatInput" placeholder="例：清單裡哪幾檔量縮最明顯？或打代號問個股">
+      <button class="primary" id="chatSend">送出</button>
+    </div>
+    <p class="hint"><button class="small" id="clearChat">清除對話</button></p>
+  </section>
   <div class="bar">
     <button data-preset="strict">嚴格</button>
     <button data-preset="standard" class="on">標準</button>
@@ -52,9 +80,10 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
 const PRESETS={strict:{distLow:5,drawdown:30,volRatio:.55,noNewLow:5,avgValue20:3e7},
 standard:{distLow:8,drawdown:20,volRatio:.70,noNewLow:3,avgValue20:1e7},
 loose:{distLow:12,drawdown:15,volRatio:.85,noNewLow:2,avgValue20:5e6}};
-let DATA=[],preset='standard',favOnly=false;
+let DATA=[],DATA_DATE='',preset='standard',favOnly=false;
 let favs=new Set(JSON.parse(localStorage.getItem('lph-favs')||'[]'));
 const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function pass(s,p){return s.distLow<=p.distLow&&s.drawdown>=p.drawdown&&s.volRatio<=p.volRatio&&s.noNewLow>=p.noNewLow&&s.avgValue20>=p.avgValue20}
 function spark(cv,closes){const c=cv.getContext('2d'),W=cv.width=cv.offsetWidth*2,H=cv.height=180;
  const mn=Math.min(...closes),mx=Math.max(...closes),rg=(mx-mn)||1;
@@ -67,30 +96,116 @@ function render(){
  $('#meta').textContent=`符合 ${rows.length} 檔（全市場掃描 ${DATA.length} 檔）`;
  $('#list').innerHTML=rows.slice(0,200).map(s=>`
  <div class="card" data-code="${s.code}">
-  <div class="row"><span class="name">${s.name} <span class="code">${s.code}</span></span>
+  <div class="row"><span class="name">${esc(s.name)} <span class="code">${s.code}</span></span>
   <span><span class="price">${s.close}</span> <span class="score">${s.score}分</span>
   <button class="fav" data-fav="${s.code}">${favs.has(s.code)?'★':'☆'}</button></span></div>
   <div class="grid">
    <span>距低點<b>${s.distLow}%</b></span><span>回檔<b>${s.drawdown}%</b></span>
    <span>量比<b>${s.volRatio}</b></span><span>未破低<b>${s.noNewLow}日</b></span>
-  </div><canvas></canvas></div>`).join('')||'<p class="hint">沒有符合的股票，試試寬鬆條件。</p>';
+  </div><canvas></canvas>
+  <button class="askOne" data-ask="${s.code}">🤖 問 AI 這檔怎麼看</button></div>`).join('')||'<p class="hint">沒有符合的股票，試試寬鬆條件。</p>';
  document.querySelectorAll('.card').forEach(el=>el.onclick=e=>{
-   if(e.target.dataset.fav)return; el.classList.toggle('open');
+   if(e.target.dataset.fav||e.target.dataset.ask)return; el.classList.toggle('open');
    const s=DATA.find(x=>x.code===el.dataset.code); if(s&&s.closes)spark(el.querySelector('canvas'),s.closes);});
  document.querySelectorAll('[data-fav]').forEach(b=>b.onclick=()=>{
    favs.has(b.dataset.fav)?favs.delete(b.dataset.fav):favs.add(b.dataset.fav);
    localStorage.setItem('lph-favs',JSON.stringify([...favs]));render();});
+ document.querySelectorAll('[data-ask]').forEach(b=>b.onclick=()=>{
+   const s=DATA.find(x=>x.code===b.dataset.ask);
+   if(s)askAi(`請分析 ${s.code} ${s.name} 這檔怎麼看？`,s);});
 }
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{
  preset=b.dataset.preset;document.querySelectorAll('[data-preset]').forEach(x=>x.classList.toggle('on',x===b));render();});
 $('#favOnly').onclick=e=>{favOnly=!favOnly;e.target.classList.toggle('on',favOnly);render()};
 $('#sort').onchange=render;$('#q').oninput=render;
 fetch('data.json?t='+Date.now()).then(r=>r.json()).then(d=>{
- DATA=d.stocks||[];
+ DATA=d.stocks||[]; DATA_DATE=(DATA[0]&&DATA[0].date)||'';
  if(!DATA.length)$('#meta').textContent='資料尚未產生：等 GitHub Actions 第一次掃描完成（或到 Actions 手動執行 scan）。';
  else render();
 }).catch(()=>{$('#meta').textContent='data.json 載入失敗';});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+
+/* ===== AI 問答（Gemini，金鑰只存本機 localStorage） ===== */
+const KEY_NAME='lph-gemini-key', CHAT_NAME='lph-ai-chat';
+let chat=JSON.parse(localStorage.getItem(CHAT_NAME)||'[]');
+function aiStatus(){
+ const has=!!localStorage.getItem(KEY_NAME);
+ $('#aiStatus').textContent=has?'🟢 AI 解析已就緒（金鑰存於本機）':'⚪ AI 未設定金鑰，請在下方貼上 Gemini 金鑰';
+ $('#geminiKey').placeholder=has?'金鑰已儲存（要換就貼新的再按儲存）':'貼上 Gemini AI 金鑰';
+}
+function renderChat(){
+ $('#chatLog').innerHTML=chat.map(m=>`<div class="msg ${m.role}">${esc(m.text)}</div>`).join('');
+ $('#chatLog').scrollTop=$('#chatLog').scrollHeight;
+}
+function pushChat(role,text){chat.push({role,text});chat=chat.slice(-40);
+ localStorage.setItem(CHAT_NAME,JSON.stringify(chat));renderChat();}
+$('#saveKey').onclick=()=>{
+ const v=$('#geminiKey').value.trim();
+ if(!v){pushChat('sys','沒有輸入內容，金鑰未儲存。');return;}
+ localStorage.setItem(KEY_NAME,v);$('#geminiKey').value='';aiStatus();
+ pushChat('sys','金鑰已儲存於本機，現在可以問 AI 了。');};
+$('#clearKey').onclick=()=>{localStorage.removeItem(KEY_NAME);$('#geminiKey').value='';aiStatus();
+ pushChat('sys','金鑰已清除，AI 問答停用。');};
+$('#clearChat').onclick=()=>{chat=[];localStorage.removeItem(CHAT_NAME);renderChat();};
+
+function stockLine(s){return `${s.code} ${s.name} 收盤${s.close} 距60日低點+${s.distLow}% 距高點回檔${s.drawdown}% 5日/20日量比${s.volRatio} 未破低${s.noNewLow}日 20日均成交金額${Math.round(s.avgValue20/1e4)}萬 綜合分數${s.score}`}
+function buildContext(question,focus){
+ const p=PRESETS[preset];
+ const top=DATA.filter(s=>pass(s,p)).sort((a,b)=>b.score-a.score).slice(0,30);
+ let mentioned=DATA.filter(s=>question.includes(s.code)||(s.name&&question.includes(s.name))).slice(0,5);
+ if(focus&&!mentioned.some(s=>s.code===focus.code))mentioned=[focus,...mentioned];
+ let ctx=`資料日期：${DATA_DATE||'未知'}（全市場掃描 ${DATA.length} 檔）。目前條件預設：${preset}。\n`;
+ ctx+=`符合目前條件前 ${top.length} 檔（依綜合分數）：\n`+(top.map(stockLine).join('\n')||'（無資料或無符合）');
+ if(mentioned.length)ctx+=`\n\n問題提到的個股完整量價：\n`+mentioned.map(s=>
+   stockLine(s)+`\n近60日收盤：${(s.closes||[]).join(',')}`).join('\n');
+ const favList=DATA.filter(s=>favs.has(s.code)).slice(0,10);
+ if(favList.length)ctx+=`\n\n使用者收藏：\n`+favList.map(stockLine).join('\n');
+ return ctx;
+}
+async function callGemini(key,prompt){
+ const models=['gemini-2.5-flash','gemini-2.0-flash'];
+ let lastErr='';
+ for(const model of models){
+  try{
+   const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{
+    method:'POST',
+    headers:{'Content-Type':'application/json','x-goog-api-key':key},
+    body:JSON.stringify({
+     systemInstruction:{parts:[{text:'你是台股量價分析助理。用繁體中文簡潔回答。只能根據使用者提供的掃描量價資料分析，不要編造新聞、基本面或目標價；資料沒有的就明說查不到。提醒僅供參考、不是投資建議。不要保證獲利。'}]},
+     contents:[{role:'user',parts:[{text:prompt}]}]
+    })});
+   const d=await r.json().catch(()=>({}));
+   if(r.ok){
+    const text=((d.candidates||[])[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
+    if(text)return text;
+    lastErr='AI 回傳空白內容';
+   }else{
+    lastErr=`HTTP ${r.status}：${(d.error&&d.error.message)||'請求失敗'}`;
+    if(r.status===400||r.status===401||r.status===403)break; // 金鑰問題，換模型也沒用
+   }
+  }catch(e){lastErr='網路連線失敗：'+e.message;break;}
+ }
+ throw new Error(lastErr||'AI 請求失敗');
+}
+let aiBusy=false;
+async function askAi(question,focus){
+ question=(question||'').trim(); if(!question||aiBusy)return;
+ $('#aiPanel').scrollIntoView({behavior:'smooth'});
+ pushChat('me',question);
+ const key=localStorage.getItem(KEY_NAME);
+ if(!key){pushChat('sys','還沒設定 Gemini 金鑰：請在上方輸入框貼上金鑰按「儲存」，金鑰只存你手機本機。');return;}
+ if(!DATA.length){pushChat('sys','清單資料尚未產生（等第一次掃描完成），AI 現在沒有量價資料可根據，先不回答以免編造。');return;}
+ aiBusy=true;$('#chatSend').disabled=true;$('#chatSend').textContent='思考中…';
+ try{
+  const prompt=buildContext(question,focus)+`\n\n使用者問題：${question}`;
+  pushChat('ai',await callGemini(key,prompt));
+ }catch(e){
+  pushChat('sys','AI 異常，未能回答：'+e.message+'。請確認金鑰是否正確、免費額度是否用完，或稍後再試。');
+ }finally{aiBusy=false;$('#chatSend').disabled=false;$('#chatSend').textContent='送出';}
+}
+$('#chatSend').onclick=()=>{const v=$('#chatInput').value;$('#chatInput').value='';askAi(v);};
+$('#chatInput').addEventListener('keydown',e=>{if(e.key==='Enter')$('#chatSend').click();});
+aiStatus();renderChat();
 </script>
 </body>
 </html>
