@@ -73,7 +73,7 @@ def fetch_day(d):
                 if attempt == 1: time.sleep(2)
     return d, day_rows
 
-# ===== 籌碼面：三大法人買賣超（近5日）＋融資餘額增減 =====
+# ===== 籌碼面：三大法人買賣超（近5日）＋外資連買/連賣天數＋融資餘額增減 =====
 # 資料公布時間比收盤行情晚（法人約傍晚、融資更晚），15:40 掃描時當日籌碼
 # 常還沒出，所以各市場取「最近已公布」的資料並標日期，不假裝是當日。
 
@@ -164,12 +164,31 @@ def _fetch_retry(fn, d):
             if attempt == 1: time.sleep(2)
     return d, {}
 
+def foreign_streak(days, code):
+    """外資連買/連賣天數：從最近已公布一日往回數，連續買超（>0）或賣超（<0）的天數。
+    回 (signed, more)：signed 正=連買天數、負=-連賣天數、0=最新一日持平；
+    more=True 表示數到抓取範圍最舊一日還沒斷，實際天數可能更長（顯示「X天以上」）。
+    某日查無此股視為中斷；最新一日查無此股回 (None, False)（前端顯示無資料）。"""
+    vals = []
+    for d, rows in reversed(days):
+        if code not in rows: break
+        vals.append(rows[code][0])
+    if not vals: return None, False
+    if vals[0] == 0: return 0, False
+    sign = 1 if vals[0] > 0 else -1
+    n = 0
+    for v in vals:
+        if (v > 0) == (sign > 0) and v != 0: n += 1
+        else: break
+    return sign * n, n == len(days)
+
 def fetch_chip(trading_dates):
-    """法人：各市場取最近已公布的 5 個交易日加總；融資：各市場取最近已公布一日。
+    """法人：各市場取最近已公布的 5 個交易日加總，並以近12個已公布交易日
+    計算外資連買/連賣天數；融資：各市場取最近已公布一日。
     回 (insti, margin)，值皆為 dict，抓不到的股票不在 dict 裡（前端顯示無資料）。"""
     insti, margin = {}, {}
     if not trading_dates: return insti, margin
-    insti_dates = trading_dates[-7:]    # 最新一日可能未公布，多抓 2 天備用
+    insti_dates = trading_dates[-14:]   # 連買/連賣要看近10日以上，最新一日可能未公布，多抓備用
     margin_dates = trading_dates[-3:]
     jobs = ([(twse_insti, d) for d in insti_dates] + [(tpex_insti, d) for d in insti_dates] +
             [(twse_margin, d) for d in margin_dates] + [(tpex_margin, d) for d in margin_dates])
@@ -181,18 +200,23 @@ def fetch_chip(trading_dates):
             d, rows = fut.result()
             results.setdefault(name, []).append((d, rows))
     for name in ("twse_insti", "tpex_insti"):
-        days = sorted([(d, r) for d, r in results.get(name, []) if len(r) > 200])[-5:]
+        all_days = sorted([(d, r) for d, r in results.get(name, []) if len(r) > 200])
+        days = all_days[-5:]            # 近5日加總
+        streak_days = all_days[-12:]    # 外資連買/連賣往回數的範圍
         if not days:
             print(name, "no data"); continue
-        print(name, "days", [str(d) for d, _ in days], flush=True)
+        print(name, "days", [str(d) for d, _ in days],
+              "streak range", [str(d) for d, _ in streak_days], flush=True)
         sums = {}
         for d, rows in days:
             for code, vals in rows.items():
                 s = sums.setdefault(code, [0, 0, 0, 0])
                 for i in range(4): s[i] += vals[i]
         for code, s in sums.items():
+            streak, streak_more = foreign_streak(streak_days, code)
             insti[code] = {"foreign5": round(s[0] / 1000), "trust5": round(s[1] / 1000),
                            "dealer5": round(s[2] / 1000), "total5": round(s[3] / 1000),
+                           "foreignStreak": streak, "foreignStreakMore": streak_more,
                            "date": days[-1][0].isoformat(), "days": len(days)}
     for name in ("twse_margin", "tpex_margin"):
         days = sorted([(d, r) for d, r in results.get(name, []) if len(r) > 200])
@@ -274,8 +298,11 @@ def main():
             "avgVolume5": round(v5),
             "high10Prev": round(high10_prev, 2) if high10_prev else None,
             "closes": [round(c, 2) for c in closes],
-            # 籌碼面：法人近5日買賣超（張）、融資餘額/增減（張）；無資料為 None
+            # 籌碼面：法人近5日買賣超（張）、外資連買/連賣（正=連買天數、負=-連賣天數）、
+            # 融資餘額/增減（張）；無資料為 None
             "instiForeign5": chip.get("foreign5"), "instiTrust5": chip.get("trust5"),
+            "foreignStreak": chip.get("foreignStreak"),
+            "foreignStreakMore": chip.get("foreignStreakMore"),
             "instiDealer5": chip.get("dealer5"), "instiTotal5": chip.get("total5"),
             "chipDate": chip.get("date"), "chipDays": chip.get("days"),
             "marginBalance": marg.get("balance"), "marginChange": marg.get("change"),
