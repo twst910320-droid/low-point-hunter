@@ -231,6 +231,65 @@ def fetch_chip(trading_dates):
                             "date": d.isoformat()}
     return insti, margin
 
+# ===== 基本面：本益比/殖利率（賺錢能力）＋月營收年增 =====
+# 上市 BWIBBU_d、櫃買 peratio openapi；本益比顯示「-」/「N/A」代表近四季
+# EPS<=0（公司虧錢），標 epsNeg 讓前端扣分並警示價值陷阱。
+# 月營收：證交所/櫃買 openapi t187ap05，取當月營收去年同月增減(%)。
+
+def _roc_date(s):
+    """1151215 -> 2026-12-15；失敗回 None"""
+    s=str(s).strip()
+    if len(s)==7 and s.isdigit():
+        return f"{int(s[:3])+1911}-{s[3:5]}-{s[5:7]}"
+    return None
+
+def fetch_fundamentals(trading_dates):
+    fund={}
+    # 上市本益比：取最近已公布一日
+    for d in reversed(trading_dates[-3:]):
+        try:
+            payload=fetch_json(f"https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d?date={d:%Y%m%d}&selectType=ALL&response=json")
+            rows=payload.get("data") or []
+            if len(rows)<500: continue
+            for r in rows:
+                code=str(r[0]).strip()
+                if not _code_ok(code): continue
+                fund[code]={"pe":num(r[5]),"epsNeg":str(r[5]).strip()=="-",
+                            "divYield":num(r[3]),"pb":num(r[6]),"fundDate":d.isoformat()}
+            print("twse BWIBBU",d,len(rows),flush=True); break
+        except Exception as e:
+            print("twse BWIBBU fail",d,e,flush=True)
+    # 櫃買本益比（openapi 只給最新一日）
+    try:
+        rows=fetch_json("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis")
+        for r in rows:
+            code=str(r.get("SecuritiesCompanyCode","")).strip()
+            if not _code_ok(code): continue
+            v=str(r.get("PriceEarningRatio","")).strip()
+            fund[code]={"pe":num(v),"epsNeg":v=="N/A","divYield":num(r.get("YieldRatio")),
+                        "pb":num(r.get("PriceBookRatio")),"fundDate":_roc_date(r.get("Date"))}
+        print("tpex peratio",len(rows),flush=True)
+    except Exception as e:
+        print("tpex peratio fail",e,flush=True)
+    # 月營收年增（上市+上櫃 openapi）
+    for url in ("https://openapi.twse.com.tw/v1/opendata/t187ap05_L",
+                "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"):
+        try:
+            rows=fetch_json(url)
+            for r in rows:
+                code=str(r.get("公司代號","")).strip()
+                if not _code_ok(code): continue
+                ym=str(r.get("資料年月","")).strip()  # 例 11511 = 2026-11
+                rev_month=f"{int(ym[:3])+1911}-{ym[3:5]}" if len(ym)==5 and ym.isdigit() else None
+                f=fund.setdefault(code,{})
+                f["revYoY"]=num(r.get("營業收入-去年同月增減(%)"))
+                f["revCumYoY"]=num(r.get("累計營業收入-前期比較增減(%)"))
+                f["revMonth"]=rev_month
+            print("revenue",url.rsplit("/",1)[-1],len(rows),flush=True)
+        except Exception as e:
+            print("revenue fail",url,e,flush=True)
+    return fund
+
 def main():
     days_back = int(sys.argv[1]) if len(sys.argv) > 1 else 100
     series = {}   # code -> {name, rows:[(date, close, low, high, volume, value)]}
@@ -265,6 +324,8 @@ def main():
         print("資料不足，不覆寫 data.json"); return 1
     insti, margin = fetch_chip(trading_dates)
     print("chip insti:", len(insti), "margin:", len(margin), flush=True)
+    fund = fetch_fundamentals(trading_dates)
+    print("fundamentals:", len(fund), flush=True)
 
     stocks = []
     for code, s in series.items():
@@ -284,10 +345,13 @@ def main():
         vol_ratio = v5 / v20 if v20 else 9
         # 轉強訊號用：近10日小高點 = 今天之前 10 個交易日的最高價（不含今天）
         high10_prev = max(highs[-11:-1]) if len(highs) >= 11 else None
+        # 綜合分數改由前端依「賺錢機率原則」統一計算（基本面＋籌碼＋量價＋流動性，
+        # 卡片顯示加分扣分由來）；score 欄位保留舊公式值僅供舊版相容，畫面不使用。
         score = round(max(0, 40 - dist_low * 3) + min(30, drawdown) +
                       max(0, 20 - vol_ratio * 20) + min(10, no_new_low), 1)
         chip = insti.get(code) or {}
         marg = margin.get(code) or {}
+        fu = fund.get(code) or {}
         stocks.append({
             "code": code, "name": s["name"], "close": last, "date": rows[-1][0],
             "distLow": round(dist_low, 2), "drawdown": round(drawdown, 2),
@@ -308,6 +372,13 @@ def main():
             "marginBalance": marg.get("balance"), "marginChange": marg.get("change"),
             "shortBalance": marg.get("shortBalance"), "shortChange": marg.get("shortChange"),
             "marginDate": marg.get("date"),
+            # 基本面：本益比（epsNeg=True 代表近四季虧錢、本益比無法計算）、
+            # 殖利率、股價淨值比、月營收年增(%)/累計年增(%)；無資料為 None
+            "pe": fu.get("pe"), "epsNeg": fu.get("epsNeg"),
+            "divYield": fu.get("divYield"), "pb": fu.get("pb"),
+            "revYoY": round(fu["revYoY"],1) if fu.get("revYoY") is not None else None,
+            "revCumYoY": round(fu["revCumYoY"],1) if fu.get("revCumYoY") is not None else None,
+            "revMonth": fu.get("revMonth"), "fundDate": fu.get("fundDate"),
         })
     stocks.sort(key=lambda x: -x["score"])
     data = {"generated_at": datetime.now(timezone.utc).isoformat(),
