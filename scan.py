@@ -258,6 +258,8 @@ def main():
         dist_low = (last / lo60 - 1) * 100 if lo60 else 999
         drawdown = (1 - last / hi60) * 100 if hi60 else 0
         vol_ratio = v5 / v20 if v20 else 9
+        # 轉強訊號用：近10日小高點 = 今天之前 10 個交易日的最高價（不含今天）
+        high10_prev = max(highs[-11:-1]) if len(highs) >= 11 else None
         score = round(max(0, 40 - dist_low * 3) + min(30, drawdown) +
                       max(0, 20 - vol_ratio * 20) + min(10, no_new_low), 1)
         chip = insti.get(code) or {}
@@ -267,6 +269,10 @@ def main():
             "distLow": round(dist_low, 2), "drawdown": round(drawdown, 2),
             "volRatio": round(vol_ratio, 3), "noNewLow": no_new_low,
             "avgValue20": round(val20), "avgVolume20": round(v20), "score": score,
+            # 轉強訊號：5日均量（股）＋近10日小高點；前端判定
+            # 量比 1.0–2.0（溫和放大、不過熱）且收盤站上小高點
+            "avgVolume5": round(v5),
+            "high10Prev": round(high10_prev, 2) if high10_prev else None,
             "closes": [round(c, 2) for c in closes],
             # 籌碼面：法人近5日買賣超（張）、融資餘額/增減（張）；無資料為 None
             "instiForeign5": chip.get("foreign5"), "instiTrust5": chip.get("trust5"),
