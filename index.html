@@ -29,6 +29,7 @@ input[type=search]{flex:1;min-width:140px}
 .sect{margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}
 .sectT{font-size:13px;font-weight:700;color:var(--acc);letter-spacing:2px}
 .chipNote{font-size:12px;color:var(--mut);margin-top:6px}
+.mindless{margin-top:8px;background:#e8f5e9;color:#14532d;border:1px solid #a5d6a7;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;line-height:1.7}
 .turning{display:inline-block;margin-top:8px;background:#fff3e0;color:#b45309;border:1px solid #f2c48d;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:700}
 b.pos{color:#c0392b}b.neg{color:#177245}
 .fav{border:none;background:none;font-size:20px;padding:2px 6px;color:#c9a227}
@@ -64,6 +65,7 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
     </div>
     <p class="hint" id="keyNote"></p>
     <p class="hint">條件（標準）：距60日低點 ≤8%、距高點回檔 ≥20%、5日/20日量比 ≤0.70、未破低 ≥3 日、20日均成交金額 ≥1,000 萬。資料由 GitHub Actions 每交易日盤後掃 TWSE/TPEx 官方行情與籌碼（三大法人買賣超、融資融券餘額）產生；法人與融資公布較晚，籌碼日期可能比股價晚一天，卡片上有標。外資連買／連賣＝從最近已公布一日往回數，外資連續買超或賣超的天數（往回看近12個交易日，數到底還沒斷會標「天以上」）；排序選「外資連買天數」由大到小＝連買最久排前面，從小到大＝連賣最久排前面。手機瀏覽器選「加入主畫面」即可當桌面 App 用。</p>
+    <p class="hint">🧠 無腦選：按條件列的「無腦選」鈕一鍵篩出。六項條件＝量縮打底（量比 ≤0.70）＋未破低至少10天＋距低點5%內＋外資連買或法人近5日買超＋融資減少＋20日均成交量至少500張（賣得掉）。至少符合五項才進清單，符合越多排越前面，最多顯示20檔，卡片會標 ✓／✗ 哪幾項符合。這只是幫你縮小範圍、不是保證賺錢，買之前先按「問 AI 這檔怎麼看」看理由與最壞情況。</p>
     <p class="hint">🔥 轉強訊號：按條件列的「轉強訊號」鈕一鍵篩出。定義＝成交量溫和放大（5日均量大於20日均量、量比 1.0–2.0，不過熱）＋收盤價站上近10日小高點（今天之前10個交易日的最高價）；同時仍要符合目前嚴格／標準／寬鬆的低點條件（距低點、回檔、未破低、成交金額），只是不再限制量縮。符合的股票卡會掛橘色「轉強中」標籤。</p>
   </section>
   <section class="panel" id="aiPanel" hidden>
@@ -81,6 +83,7 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
     <button data-preset="loose">寬鬆</button>
     <button id="favOnly">★ 收藏</button>
     <button id="turningOnly">🔥 轉強訊號</button>
+    <button id="mindlessOnly">🧠 無腦選</button>
     <button id="askAiBtn">🤖 問 AI</button>
     <select id="sort" aria-label="排序欄位">
       <option value="score">綜合分數</option><option value="distLow">距低點</option>
@@ -99,7 +102,7 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
 const PRESETS={strict:{distLow:5,drawdown:30,volRatio:.55,noNewLow:5,avgValue20:3e7},
 standard:{distLow:8,drawdown:20,volRatio:.70,noNewLow:3,avgValue20:1e7},
 loose:{distLow:12,drawdown:15,volRatio:.85,noNewLow:2,avgValue20:5e6}};
-let DATA=[],DATA_DATE='',preset='standard',favOnly=false,turningOnly=false;
+let DATA=[],DATA_DATE='',preset='standard',favOnly=false,turningOnly=false,mindlessOnly=false;
 // 每個欄位的預設方向：分數/回檔/未破低由大到小，距低點/量比從小到大
 const SORT_DEFAULT_DIR={score:'desc',distLow:'asc',volRatio:'asc',drawdown:'desc',noNewLow:'desc',avgVolume20:'desc',instiTotal5:'desc',foreignStreak:'desc'};
 let sortDir=localStorage.getItem('lph-sort-dir')||'desc';
@@ -151,18 +154,42 @@ function turningLabel(s){if(!isTurning(s))return '';
  return `<div><span class="turning">🔥 轉強中：量放大（量比${s.volRatio}）＋站上近10日高點（${high10Prev(s)}元）</span></div>`;}
 // 轉強清單仍套用低點條件（距低點/回檔/未破低/成交金額），只拿掉量縮限制
 function passTurning(s,p){return s.distLow<=p.distLow&&s.drawdown>=p.drawdown&&s.noNewLow>=p.noNewLow&&s.avgValue20>=p.avgValue20&&isTurning(s)}
+// 無腦選：六項條件至少符合五項，符合越多排越前面（縮小範圍，不是保證賺錢）
+function mindlessChecks(s){
+ const chipDetail=s.foreignStreak>0?streakText(s)
+  :s.instiTotal5>0?`法人近${s.chipDays||5}日買超${fmtLots(s.instiTotal5)}`
+  :(s.foreignStreak==null&&s.instiTotal5==null?'籌碼無資料':'大戶還沒進場');
+ const marginDetail=s.marginChange==null?'無資料':s.marginChange<0?`減少${fmtLots(s.marginChange)}`:'沒減少';
+ return [
+  {label:'量縮打底',ok:s.volRatio<=0.70,detail:`量比${s.volRatio}`},
+  {label:'未破低至少10天',ok:s.noNewLow>=10,detail:`未破低${s.noNewLow}天`},
+  {label:'距低點5%內',ok:s.distLow<=5,detail:`距低點+${s.distLow}%`},
+  {label:'外資連買或法人買超',ok:s.foreignStreak>0||s.instiTotal5>0,detail:chipDetail},
+  {label:'融資減少',ok:s.marginChange!=null&&s.marginChange<0,detail:marginDetail},
+  {label:'成交量夠大賣得掉',ok:vol20(s)/1000>=500,detail:`20日均${fmtVol(s)}`}];}
+function mindlessCount(s){return mindlessChecks(s).filter(c=>c.ok).length}
+function mindlessLabel(s){if(!mindlessOnly)return '';
+ const cs=mindlessChecks(s),n=cs.filter(c=>c.ok).length;
+ return `<div class="mindless">🧠 無腦選符合 ${n}/6<br>${cs.map(c=>`${c.ok?'✓':'✗'} ${c.label}（${c.detail}）`).join('・')}</div>`;}
 function spark(cv,closes){const c=cv.getContext('2d'),W=cv.width=cv.offsetWidth*2,H=cv.height=180;
  const mn=Math.min(...closes),mx=Math.max(...closes),rg=(mx-mn)||1;
  c.strokeStyle='#177245';c.lineWidth=3;c.beginPath();
  closes.forEach((v,i)=>{const x=i/(closes.length-1)*W,y=H-8-(v-mn)/rg*(H-16);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke()}
 function render(){
  const p=PRESETS[preset],q=$('#q').value.trim(),sort=$('#sort').value;
- let rows=DATA.filter(s=>(turningOnly?passTurning(s,p):pass(s,p))&&(!favOnly||favs.has(s.code))&&(!q||s.code.includes(q)||s.name.includes(q)));
- const key=s=>sort==='avgVolume20'?vol20(s):s[sort];
- rows.sort((a,b)=>{const ka=key(a),kb=key(b);
-   if(ka==null&&kb==null)return 0; if(ka==null)return 1; if(kb==null)return -1; // 無資料排最後
-   return sortDir==='asc'?ka-kb:kb-ka;});
- $('#meta').textContent=turningOnly?
+ let rows=DATA.filter(s=>(mindlessOnly?mindlessCount(s)>=5:turningOnly?passTurning(s,p):pass(s,p))&&(!favOnly||favs.has(s.code))&&(!q||s.code.includes(q)||s.name.includes(q)));
+ if(mindlessOnly){ // 符合越多排越前面，同項數比綜合分數，只跳出少數幾檔
+  rows.sort((a,b)=>mindlessCount(b)-mindlessCount(a)||b.score-a.score);
+  rows=rows.slice(0,20);
+ }else{
+  const key=s=>sort==='avgVolume20'?vol20(s):s[sort];
+  rows.sort((a,b)=>{const ka=key(a),kb=key(b);
+    if(ka==null&&kb==null)return 0; if(ka==null)return 1; if(kb==null)return -1; // 無資料排最後
+    return sortDir==='asc'?ka-kb:kb-ka;});
+ }
+ $('#meta').textContent=mindlessOnly?
+  `🧠 無腦選 ${rows.length} 檔（六項至少符合五項、符合越多排越前面；這是縮小範圍不是保證賺錢，買前先按問 AI 看理由與最壞情況；全市場掃描 ${DATA.length} 檔）`:
+  turningOnly?
   `🔥 轉強訊號 ${rows.length} 檔（量比1.0–2.0溫和放大＋站上近10日高點，仍符合低點條件；全市場掃描 ${DATA.length} 檔）`:
   `符合 ${rows.length} 檔（全市場掃描 ${DATA.length} 檔）`;
  $('#list').innerHTML=rows.slice(0,200).map(s=>`
@@ -170,7 +197,7 @@ function render(){
   <div class="row"><span class="name">${esc(s.name)} <span class="code">${s.code}</span></span>
   <span><span class="price">${s.close}元</span> <span class="score">${s.score}分</span>
   <button class="fav" data-fav="${s.code}">${favs.has(s.code)?'★':'☆'}</button></span></div>
-  ${turningLabel(s)}
+  ${turningLabel(s)}${mindlessLabel(s)}
   <div class="sect"><div class="sectT">量價面</div>
   <div class="grid">
    <span>距低點<b>${s.distLow}%</b></span><span>回檔<b>${s.drawdown}%</b></span>
@@ -191,7 +218,7 @@ function render(){
     `法人資料至 ${md(s.chipDate)||'無'}・融資資料至 ${md(s.marginDate)||'無'}（公布較晚，可能比股價晚一天）`:
     '籌碼資料尚未產生，等下一次掃描'}</div></div>
   <canvas></canvas>
-  <button class="askOne" data-ask="${s.code}">🤖 問 AI 這檔怎麼看</button></div>`).join('')||(turningOnly?'<p class="hint">目前沒有轉強訊號的股票（量還沒放大、或還沒站上近10日高點）。試試寬鬆條件，或等下一次掃描。</p>':'<p class="hint">沒有符合的股票，試試寬鬆條件。</p>');
+  <button class="askOne" data-ask="${s.code}">🤖 問 AI 這檔怎麼看</button></div>`).join('')||(mindlessOnly?'<p class="hint">目前沒有符合無腦選的股票（六項至少要符合五項）。這代表現在沒有同時量縮打底、地板撐夠久、又有人接的低點股，先等下一次掃描，不要硬湊。</p>':turningOnly?'<p class="hint">目前沒有轉強訊號的股票（量還沒放大、或還沒站上近10日高點）。試試寬鬆條件，或等下一次掃描。</p>':'<p class="hint">沒有符合的股票，試試寬鬆條件。</p>');
  document.querySelectorAll('.card').forEach(el=>el.onclick=e=>{
    if(e.target.dataset.fav||e.target.dataset.ask)return; el.classList.toggle('open');
    const s=DATA.find(x=>x.code===el.dataset.code); if(s&&s.closes)spark(el.querySelector('canvas'),s.closes);});
@@ -205,7 +232,8 @@ function render(){
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{
  preset=b.dataset.preset;document.querySelectorAll('[data-preset]').forEach(x=>x.classList.toggle('on',x===b));render();});
 $('#favOnly').onclick=e=>{favOnly=!favOnly;e.target.classList.toggle('on',favOnly);render()};
-$('#turningOnly').onclick=e=>{turningOnly=!turningOnly;e.target.classList.toggle('on',turningOnly);render()};
+$('#turningOnly').onclick=e=>{turningOnly=!turningOnly;if(turningOnly){mindlessOnly=false;$('#mindlessOnly').classList.remove('on');}e.target.classList.toggle('on',turningOnly);render()};
+$('#mindlessOnly').onclick=e=>{mindlessOnly=!mindlessOnly;if(mindlessOnly){turningOnly=false;$('#turningOnly').classList.remove('on');}e.target.classList.toggle('on',mindlessOnly);render()};
 function syncSortDirBtn(){$('#sortDir').textContent=sortDir==='asc'?'↑ 從小到大':'↓ 由大到小';}
 if(savedSort&&SORT_DEFAULT_DIR[savedSort])$('#sort').value=savedSort;
 syncSortDirBtn();
@@ -260,13 +288,15 @@ function chipText(s){
  return `籌碼：法人近${s.chipDays||5}日合計${t(s.instiTotal5)}（外資${t(s.instiForeign5)}、${streakText(s)||'外資連買賣無資料'}、投信${t(s.instiTrust5)}、自營商${t(s.instiDealer5)}，資料至${s.chipDate||'無'}）`
   +` 融資${m(s.marginChange)}、融資餘額${s.marginBalance==null?'無資料':fmtLots(s.marginBalance)}`
   +` 融券${m(s.shortChange)}、融券餘額${s.shortBalance==null?'無資料':fmtLots(s.shortBalance)}（融資融券資料至${s.marginDate||'無'}）`;}
-function stockLine(s){return `${s.code} ${s.name} 收盤${s.close}元 距60日低點+${s.distLow}% 距高點回檔${s.drawdown}% 5日/20日量比${s.volRatio} 未破低${s.noNewLow}日 20日均成交量${fmtVol(s)} 20日均成交金額${Math.round(s.avgValue20/1e4)}萬 綜合分數${s.score} 轉強訊號:${isTurning(s)?`是（量比${s.volRatio}溫和放大、收盤站上近10日高點${high10Prev(s)}元）`:'否'} ${chipText(s)}`}
+function stockLine(s){return `${s.code} ${s.name} 收盤${s.close}元 距60日低點+${s.distLow}% 距高點回檔${s.drawdown}% 5日/20日量比${s.volRatio} 未破低${s.noNewLow}日 20日均成交量${fmtVol(s)} 20日均成交金額${Math.round(s.avgValue20/1e4)}萬 綜合分數${s.score} 轉強訊號:${isTurning(s)?`是（量比${s.volRatio}溫和放大、收盤站上近10日高點${high10Prev(s)}元）`:'否'} 無腦選符合${mindlessCount(s)}/6（${mindlessChecks(s).map(c=>`${c.ok?'✓':'✗'}${c.label}`).join('、')}） ${chipText(s)}`}
 function buildContext(question,focus){
  const p=PRESETS[preset];
  const top=DATA.filter(s=>pass(s,p)).sort((a,b)=>b.score-a.score).slice(0,30);
  let mentioned=DATA.filter(s=>question.includes(s.code)||(s.name&&question.includes(s.name))).slice(0,5);
  if(focus&&!mentioned.some(s=>s.code===focus.code))mentioned=[focus,...mentioned];
- let ctx=`資料日期：${DATA_DATE||'未知'}（全市場掃描 ${DATA.length} 檔）。目前條件預設：${preset}${turningOnly?'，使用者正在看「轉強訊號」清單':''}。\n`;
+ let ctx=`資料日期：${DATA_DATE||'未知'}（全市場掃描 ${DATA.length} 檔）。目前條件預設：${preset}${mindlessOnly?'，使用者正在看「無腦選」清單':turningOnly?'，使用者正在看「轉強訊號」清單':''}。\n`;
+ if(mindlessOnly){const ml=DATA.filter(s=>mindlessCount(s)>=5).sort((a,b)=>mindlessCount(b)-mindlessCount(a)||b.score-a.score).slice(0,20);
+  ctx+=`無腦選清單 ${ml.length} 檔（六項至少符合五項）：\n`+(ml.map(stockLine).join('\n')||'（目前無）')+'\n\n';}
  if(turningOnly){const tl=DATA.filter(s=>passTurning(s,p)).sort((a,b)=>b.score-a.score).slice(0,30);
   ctx+=`轉強訊號清單 ${tl.length} 檔：\n`+(tl.map(stockLine).join('\n')||'（目前無）')+'\n\n';}
  ctx+=`符合目前條件前 ${top.length} 檔（依綜合分數）：\n`+(top.map(stockLine).join('\n')||'（無資料或無符合）');
@@ -285,7 +315,7 @@ async function callGemini(key,prompt){
     method:'POST',
     headers:{'Content-Type':'application/json','x-goog-api-key':key},
     body:JSON.stringify({
-     systemInstruction:{parts:[{text:'你是台股量價與籌碼分析助理，任務是把數字翻譯成一般人聽得懂的白話，像教朋友看股票一樣清楚。用繁體中文，不要堆術語；不得已用到術語要馬上用白話解釋。\n\n回答規則：\n1. 每個數字都要翻譯成意思，不要只丟數字。對照：距60日低點 +0.84%＝股價貼在地板上、離最低點只高一點點；+3%～5%＝在地板附近；超過 +8%＝已經離開地板一段了。距高點回檔 36%＝從最高點跌掉三分之一多；回檔 60% 以上＝跌很慘、要小心是不是公司有問題（價值陷阱）。量比 0.5＝最近成交量縮到平常的一半，賣的人變少了；量比越小賣壓越輕，但也代表還沒人進來買、還沒轉強。未破低天數＝地板撐了多久沒再跌破，天數越長地板越可信。20日均成交量＝這檔平常一天成交幾張，太小代表想賣的時候可能賣不掉；20日均成交金額＝平常一天成交多少錢。綜合分數＝越符合量縮低點條件分數越高。籌碼面對照：法人（外資、投信、自營商這些大戶）近5日買超＝大戶這幾天買得比賣得多，有人在低檔接；賣超＝大戶還在賣，低點還沒被大戶認同。投信買超常代表基金或ETF的錢在買。外資連買X天＝外國大戶連續X天買得比賣得多，連買越久代表大戶越持續在低檔接，不是只買一天試水溫；外資連賣X天＝外國大戶連續X天在賣，連賣越久代表大戶還在撤退、低點還沒被認同，要更小心。連買或連賣只有1天參考性低，連續3天以上才比較有意義；標「天以上」代表往回看的範圍內都沒斷、實際可能更久。融資增加＝散戶借錢買股票變多，籌碼變亂、追高的人多，跌的時候容易被迫賣出；融資減少＝借錢買的人退場了，籌碼比較乾淨。法人買超＋融資減少是最安定的組合（大戶接、散戶退）；法人賣超＋融資增加要小心（大戶賣、散戶借錢接）。融券增加＝看空借股票來賣的人變多。籌碼資料公布較晚，日期可能比股價晚一天，引用時要講明資料日期；籌碼無資料就明說無資料，不要猜。\n2. 講清楚這檔現在的狀態：量價面是在打底（跌勢停了、量縮、沒破低）還是還在弱勢（還在破低、量沒縮）；籌碼面是大戶在接還是還在賣、散戶融資是退場還是追進來，兩面一起講。\n3. 講風險在哪：例如跌太深可能有基本面問題、量太小沒人買會橫盤很久、跌破低點就要重新評估。\n4. 講適合怎麼看待：適合放觀察名單等量放大轉強，還是已經可以考慮分批；不要一次買滿的提醒可以講。真正轉強的訊號是量溫和放大＋股價站上近期小高點；本頁條件列有「🔥 轉強訊號」鈕，按下去一鍵篩出同時符合量比1.0–2.0溫和放大＋收盤站上近10日高點的低點股，符合的卡片會掛橘色「轉強中」標籤。資料裡每檔有「轉強訊號:是/否」，講到轉強時要引用這個欄位，不要自己猜；使用者問在哪裡看，就告訴他按「🔥 轉強訊號」鈕。\n5. 最後給一句白話結論，總結這檔現在是什麼情況。\n6. 篇幅簡潔，手機上好讀；多檔比較時一檔一小段。\n\n只能根據使用者提供的掃描量價與籌碼資料分析，不要編造新聞、基本面或目標價；資料沒有的就明說查不到。結尾提醒僅供參考、不是投資建議，不要保證獲利。'}]},
+     systemInstruction:{parts:[{text:'你是台股量價與籌碼分析助理，任務是把數字翻譯成一般人聽得懂的白話，像教朋友看股票一樣清楚。用繁體中文，不要堆術語；不得已用到術語要馬上用白話解釋。\n\n回答規則：\n1. 每個數字都要翻譯成意思，不要只丟數字。對照：距60日低點 +0.84%＝股價貼在地板上、離最低點只高一點點；+3%～5%＝在地板附近；超過 +8%＝已經離開地板一段了。距高點回檔 36%＝從最高點跌掉三分之一多；回檔 60% 以上＝跌很慘、要小心是不是公司有問題（價值陷阱）。量比 0.5＝最近成交量縮到平常的一半，賣的人變少了；量比越小賣壓越輕，但也代表還沒人進來買、還沒轉強。未破低天數＝地板撐了多久沒再跌破，天數越長地板越可信。20日均成交量＝這檔平常一天成交幾張，太小代表想賣的時候可能賣不掉；20日均成交金額＝平常一天成交多少錢。綜合分數＝越符合量縮低點條件分數越高。籌碼面對照：法人（外資、投信、自營商這些大戶）近5日買超＝大戶這幾天買得比賣得多，有人在低檔接；賣超＝大戶還在賣，低點還沒被大戶認同。投信買超常代表基金或ETF的錢在買。外資連買X天＝外國大戶連續X天買得比賣得多，連買越久代表大戶越持續在低檔接，不是只買一天試水溫；外資連賣X天＝外國大戶連續X天在賣，連賣越久代表大戶還在撤退、低點還沒被認同，要更小心。連買或連賣只有1天參考性低，連續3天以上才比較有意義；標「天以上」代表往回看的範圍內都沒斷、實際可能更久。融資增加＝散戶借錢買股票變多，籌碼變亂、追高的人多，跌的時候容易被迫賣出；融資減少＝借錢買的人退場了，籌碼比較乾淨。法人買超＋融資減少是最安定的組合（大戶接、散戶退）；法人賣超＋融資增加要小心（大戶賣、散戶借錢接）。融券增加＝看空借股票來賣的人變多。籌碼資料公布較晚，日期可能比股價晚一天，引用時要講明資料日期；籌碼無資料就明說無資料，不要猜。\n2. 講清楚這檔現在的狀態：量價面是在打底（跌勢停了、量縮、沒破低）還是還在弱勢（還在破低、量沒縮）；籌碼面是大戶在接還是還在賣、散戶融資是退場還是追進來，兩面一起講。\n3. 講風險在哪：例如跌太深可能有基本面問題、量太小沒人買會橫盤很久、跌破低點就要重新評估。\n4. 講適合怎麼看待：適合放觀察名單等量放大轉強，還是已經可以考慮分批；不要一次買滿的提醒可以講。真正轉強的訊號是量溫和放大＋股價站上近期小高點；本頁條件列有「🔥 轉強訊號」鈕，按下去一鍵篩出同時符合量比1.0–2.0溫和放大＋收盤站上近10日高點的低點股，符合的卡片會掛橘色「轉強中」標籤。資料裡每檔有「轉強訊號:是/否」，講到轉強時要引用這個欄位，不要自己猜；使用者問在哪裡看，就告訴他按「🔥 轉強訊號」鈕。本頁條件列也有「🧠 無腦選」鈕，一鍵篩出六項（量縮打底量比≤0.70、未破低至少10天、距低點5%內、外資連買或法人近5日買超、融資減少、20日均成交量至少500張）至少符合五項的股票，符合越多排越前面，卡片標 ✓／✗ 哪幾項符合。資料裡每檔有「無腦選符合X/6」與各項 ✓／✗，講到無腦選要引用這個欄位、不要自己猜；使用者問在哪裡看，就告訴他按「🧠 無腦選」鈕。無腦選只是縮小範圍、不是保證賺錢，回答無腦選的股票時必須講清楚為什麼入選（哪幾項符合、數字代表什麼）與最壞情況（哪幾項沒符合、跌破低點或大戶轉賣時要重新評估），提醒買前先看理由、不要一次買滿。\n5. 最後給一句白話結論，總結這檔現在是什麼情況。\n6. 篇幅簡潔，手機上好讀；多檔比較時一檔一小段。\n\n只能根據使用者提供的掃描量價與籌碼資料分析，不要編造新聞、基本面或目標價；資料沒有的就明說查不到。結尾提醒僅供參考、不是投資建議，不要保證獲利。'}]},
      contents:[{role:'user',parts:[{text:prompt}]}]
     })});
    const d=await r.json().catch(()=>({}));
