@@ -40,19 +40,27 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
 .msg.sys{align-self:stretch;background:#fff7e0;color:#6b5a1e;font-size:14px}
 .chatRow{display:flex;gap:8px}.chatRow input{flex:1;min-width:0}
 .small{font-size:13px;padding:7px 10px}
+.headRow{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+#settingsBtn{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.35);font-weight:700;flex:none}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
-<header><h1>🎯 低點獵手</h1><p>量縮、不再破低的低點股票清單</p><div id="aiStatus">⚪ AI 未設定金鑰</div></header>
+<header><div class="headRow"><div><h1>🎯 低點獵手</h1><p>量縮、不再破低的低點股票清單</p><div id="aiStatus">⚪ AI 未設定金鑰</div></div><button id="settingsBtn" aria-label="設定">⚙️ 設定</button></div></header>
 <main>
-  <section class="panel" id="aiPanel">
-    <h2>🤖 問 AI</h2>
-    <p class="hint">Gemini AI 金鑰設定：金鑰只存在你手機瀏覽器本機（localStorage），不寫進程式碼、不上傳 GitHub。沒設定金鑰或 AI 異常時會在下方明示原因。AI 只根據本頁掃描到的量價資料回答，新聞／基本面查不到會明說，僅供參考、不是投資建議。</p>
+  <section class="panel" id="settingsPanel" hidden>
+    <h2>⚙️ 設定</h2>
+    <p class="hint">Gemini AI 金鑰只存在你手機瀏覽器本機（localStorage），不寫進程式碼、不上傳 GitHub。AI 只根據本頁掃描到的量價資料回答，新聞／基本面查不到會明說，僅供參考、不是投資建議。</p>
     <div class="keyRow">
       <input type="password" id="geminiKey" placeholder="貼上 Gemini AI 金鑰" autocomplete="off">
       <button class="primary" id="saveKey">儲存</button>
       <button id="clearKey">清除</button>
     </div>
+    <p class="hint" id="keyNote"></p>
+    <p class="hint">條件（標準）：距60日低點 ≤8%、距高點回檔 ≥20%、5日/20日量比 ≤0.70、未破低 ≥3 日、20日均成交金額 ≥1,000 萬。資料由 GitHub Actions 每交易日盤後掃 TWSE/TPEx 官方行情產生。手機瀏覽器選「加入主畫面」即可當桌面 App 用。</p>
+  </section>
+  <section class="panel" id="aiPanel" hidden>
+    <h2>🤖 問 AI</h2>
     <div id="chatLog"></div>
     <div class="chatRow">
       <input type="text" id="chatInput" placeholder="例：清單裡哪幾檔量縮最明顯？或打代號問個股">
@@ -65,6 +73,7 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
     <button data-preset="standard" class="on">標準</button>
     <button data-preset="loose">寬鬆</button>
     <button id="favOnly">★ 收藏</button>
+    <button id="askAiBtn">🤖 問 AI</button>
     <select id="sort">
       <option value="score">綜合分數</option><option value="distLow">距低點近</option>
       <option value="volRatio">量縮程度</option><option value="drawdown">回檔深</option>
@@ -74,7 +83,6 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
   </div>
   <div class="meta" id="meta">載入中…</div>
   <div id="list"></div>
-  <p class="hint">條件（標準）：距60日低點 ≤8%、距高點回檔 ≥20%、5日/20日量比 ≤0.70、未破低 ≥3 日、20日均成交金額 ≥1,000 萬。資料由 GitHub Actions 每交易日盤後掃 TWSE/TPEx 官方行情產生，僅供參考、不是投資建議。手機瀏覽器選「加入主畫面」即可當桌面 App 用。</p>
 </main>
 <script>
 const PRESETS={strict:{distLow:5,drawdown:30,volRatio:.55,noNewLow:5,avgValue20:3e7},
@@ -130,7 +138,7 @@ const KEY_NAME='lph-gemini-key', CHAT_NAME='lph-ai-chat';
 let chat=JSON.parse(localStorage.getItem(CHAT_NAME)||'[]');
 function aiStatus(){
  const has=!!localStorage.getItem(KEY_NAME);
- $('#aiStatus').textContent=has?'🟢 AI 解析已就緒（金鑰存於本機）':'⚪ AI 未設定金鑰，請在下方貼上 Gemini 金鑰';
+ $('#aiStatus').textContent=has?'🟢 AI 解析已就緒（金鑰存於本機）':'⚪ AI 未設定金鑰（點右上角設定）';
  $('#geminiKey').placeholder=has?'金鑰已儲存（要換就貼新的再按儲存）':'貼上 Gemini AI 金鑰';
 }
 function renderChat(){
@@ -139,13 +147,16 @@ function renderChat(){
 }
 function pushChat(role,text){chat.push({role,text});chat=chat.slice(-40);
  localStorage.setItem(CHAT_NAME,JSON.stringify(chat));renderChat();}
+function togglePanel(id){const el=$(id);el.hidden=!el.hidden;if(!el.hidden)el.scrollIntoView({behavior:'smooth'});}
+$('#settingsBtn').onclick=()=>togglePanel('#settingsPanel');
+$('#askAiBtn').onclick=()=>{togglePanel('#aiPanel');if(!$('#aiPanel').hidden)$('#chatInput').focus();};
 $('#saveKey').onclick=()=>{
  const v=$('#geminiKey').value.trim();
- if(!v){pushChat('sys','沒有輸入內容，金鑰未儲存。');return;}
+ if(!v){$('#keyNote').textContent='沒有輸入內容，金鑰未儲存。';return;}
  localStorage.setItem(KEY_NAME,v);$('#geminiKey').value='';aiStatus();
- pushChat('sys','金鑰已儲存於本機，現在可以問 AI 了。');};
+ $('#keyNote').textContent='金鑰已儲存於本機。';$('#settingsPanel').hidden=true;};
 $('#clearKey').onclick=()=>{localStorage.removeItem(KEY_NAME);$('#geminiKey').value='';aiStatus();
- pushChat('sys','金鑰已清除，AI 問答停用。');};
+ $('#keyNote').textContent='金鑰已清除，AI 問答停用。';};
 $('#clearChat').onclick=()=>{chat=[];localStorage.removeItem(CHAT_NAME);renderChat();};
 
 function stockLine(s){return `${s.code} ${s.name} 收盤${s.close} 距60日低點+${s.distLow}% 距高點回檔${s.drawdown}% 5日/20日量比${s.volRatio} 未破低${s.noNewLow}日 20日均成交金額${Math.round(s.avgValue20/1e4)}萬 綜合分數${s.score}`}
@@ -190,10 +201,10 @@ async function callGemini(key,prompt){
 let aiBusy=false;
 async function askAi(question,focus){
  question=(question||'').trim(); if(!question||aiBusy)return;
- $('#aiPanel').scrollIntoView({behavior:'smooth'});
+ $('#aiPanel').hidden=false;$('#aiPanel').scrollIntoView({behavior:'smooth'});
  pushChat('me',question);
  const key=localStorage.getItem(KEY_NAME);
- if(!key){pushChat('sys','還沒設定 Gemini 金鑰：請在上方輸入框貼上金鑰按「儲存」，金鑰只存你手機本機。');return;}
+ if(!key){pushChat('sys','還沒設定 Gemini 金鑰：點右上角「⚙️ 設定」貼上金鑰按儲存，金鑰只存你手機本機。');$('#settingsPanel').hidden=false;return;}
  if(!DATA.length){pushChat('sys','清單資料尚未產生（等第一次掃描完成），AI 現在沒有量價資料可根據，先不回答以免編造。');return;}
  aiBusy=true;$('#chatSend').disabled=true;$('#chatSend').textContent='思考中…';
  try{
