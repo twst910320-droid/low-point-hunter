@@ -23,7 +23,8 @@ input[type=search]{flex:1;min-width:140px}
 .row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .name{font-weight:700;font-size:17px}.code{color:var(--mut);font-weight:400;font-size:14px}
 .price{font-weight:700;font-size:17px}.score{color:var(--acc);font-weight:700}
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px;font-size:13px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px;font-size:13px;color:var(--mut)}
+@media(min-width:560px){.grid{grid-template-columns:repeat(5,1fr)}}
 .grid b{display:block;color:var(--ink);font-size:15px}
 .fav{border:none;background:none;font-size:20px;padding:2px 6px;color:#c9a227}
 canvas{width:100%;height:90px;display:none;margin-top:8px}
@@ -77,7 +78,7 @@ canvas{width:100%;height:90px;display:none;margin-top:8px}
     <select id="sort" aria-label="排序欄位">
       <option value="score">綜合分數</option><option value="distLow">距低點</option>
       <option value="volRatio">量比</option><option value="drawdown">回檔</option>
-      <option value="noNewLow">未破低天數</option>
+      <option value="noNewLow">未破低天數</option><option value="avgVolume20">成交量（20日均）</option>
     </select>
     <button id="sortDir" aria-label="切換排序方向">↓ 由大到小</button>
     <input type="search" id="q" placeholder="搜尋代號或名稱">
@@ -91,12 +92,16 @@ standard:{distLow:8,drawdown:20,volRatio:.70,noNewLow:3,avgValue20:1e7},
 loose:{distLow:12,drawdown:15,volRatio:.85,noNewLow:2,avgValue20:5e6}};
 let DATA=[],DATA_DATE='',preset='standard',favOnly=false;
 // 每個欄位的預設方向：分數/回檔/未破低由大到小，距低點/量比從小到大
-const SORT_DEFAULT_DIR={score:'desc',distLow:'asc',volRatio:'asc',drawdown:'desc',noNewLow:'desc'};
+const SORT_DEFAULT_DIR={score:'desc',distLow:'asc',volRatio:'asc',drawdown:'desc',noNewLow:'desc',avgVolume20:'desc'};
 let sortDir=localStorage.getItem('lph-sort-dir')||'desc';
 const savedSort=localStorage.getItem('lph-sort');
 let favs=new Set(JSON.parse(localStorage.getItem('lph-favs')||'[]'));
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// 20日均成交量（股）；舊資料還沒有 avgVolume20 時，用均成交金額÷收盤價推估，顯示時標「約」
+function vol20(s){return s.avgVolume20??(s.close?s.avgValue20/s.close:0)}
+function fmtVol(s){const lots=vol20(s)/1000,approx=s.avgVolume20==null?'約':'';
+ return approx+(lots>=10000?(lots/10000).toFixed(1)+'萬張':Math.round(lots).toLocaleString()+'張')}
 function pass(s,p){return s.distLow<=p.distLow&&s.drawdown>=p.drawdown&&s.volRatio<=p.volRatio&&s.noNewLow>=p.noNewLow&&s.avgValue20>=p.avgValue20}
 function spark(cv,closes){const c=cv.getContext('2d'),W=cv.width=cv.offsetWidth*2,H=cv.height=180;
  const mn=Math.min(...closes),mx=Math.max(...closes),rg=(mx-mn)||1;
@@ -105,7 +110,8 @@ function spark(cv,closes){const c=cv.getContext('2d'),W=cv.width=cv.offsetWidth*
 function render(){
  const p=PRESETS[preset],q=$('#q').value.trim(),sort=$('#sort').value;
  let rows=DATA.filter(s=>pass(s,p)&&(!favOnly||favs.has(s.code))&&(!q||s.code.includes(q)||s.name.includes(q)));
- rows.sort((a,b)=>sortDir==='asc'?a[sort]-b[sort]:b[sort]-a[sort]);
+ const key=s=>sort==='avgVolume20'?vol20(s):s[sort];
+ rows.sort((a,b)=>sortDir==='asc'?key(a)-key(b):key(b)-key(a));
  $('#meta').textContent=`符合 ${rows.length} 檔（全市場掃描 ${DATA.length} 檔）`;
  $('#list').innerHTML=rows.slice(0,200).map(s=>`
  <div class="card" data-code="${s.code}">
@@ -115,6 +121,7 @@ function render(){
   <div class="grid">
    <span>距低點<b>${s.distLow}%</b></span><span>回檔<b>${s.drawdown}%</b></span>
    <span>量比<b>${s.volRatio}</b></span><span>未破低<b>${s.noNewLow}日</b></span>
+   <span>20日均成交量<b>${fmtVol(s)}</b></span>
   </div><canvas></canvas>
   <button class="askOne" data-ask="${s.code}">🤖 問 AI 這檔怎麼看</button></div>`).join('')||'<p class="hint">沒有符合的股票，試試寬鬆條件。</p>';
  document.querySelectorAll('.card').forEach(el=>el.onclick=e=>{
@@ -177,7 +184,7 @@ $('#clearKey').onclick=()=>{localStorage.removeItem(KEY_NAME);$('#geminiKey').va
  $('#keyNote').textContent='金鑰已清除，AI 問答停用。';};
 $('#clearChat').onclick=()=>{chat=[];localStorage.removeItem(CHAT_NAME);renderChat();};
 
-function stockLine(s){return `${s.code} ${s.name} 收盤${s.close} 距60日低點+${s.distLow}% 距高點回檔${s.drawdown}% 5日/20日量比${s.volRatio} 未破低${s.noNewLow}日 20日均成交金額${Math.round(s.avgValue20/1e4)}萬 綜合分數${s.score}`}
+function stockLine(s){return `${s.code} ${s.name} 收盤${s.close} 距60日低點+${s.distLow}% 距高點回檔${s.drawdown}% 5日/20日量比${s.volRatio} 未破低${s.noNewLow}日 20日均成交量${fmtVol(s)} 20日均成交金額${Math.round(s.avgValue20/1e4)}萬 綜合分數${s.score}`}
 function buildContext(question,focus){
  const p=PRESETS[preset];
  const top=DATA.filter(s=>pass(s,p)).sort((a,b)=>b.score-a.score).slice(0,30);
@@ -200,7 +207,7 @@ async function callGemini(key,prompt){
     method:'POST',
     headers:{'Content-Type':'application/json','x-goog-api-key':key},
     body:JSON.stringify({
-     systemInstruction:{parts:[{text:'你是台股量價分析助理，任務是把數字翻譯成一般人聽得懂的白話，像教朋友看股票一樣清楚。用繁體中文，不要堆術語；不得已用到術語要馬上用白話解釋。\n\n回答規則：\n1. 每個數字都要翻譯成意思，不要只丟數字。對照：距60日低點 +0.84%＝股價貼在地板上、離最低點只高一點點；+3%～5%＝在地板附近；超過 +8%＝已經離開地板一段了。距高點回檔 36%＝從最高點跌掉三分之一多；回檔 60% 以上＝跌很慘、要小心是不是公司有問題（價值陷阱）。量比 0.5＝最近成交量縮到平常的一半，賣的人變少了；量比越小賣壓越輕，但也代表還沒人進來買、還沒轉強。未破低天數＝地板撐了多久沒再跌破，天數越長地板越可信。20日均成交金額＝這檔平常一天成交多少錢，太小代表想賣的時候可能賣不掉。綜合分數＝越符合量縮低點條件分數越高。\n2. 講清楚這檔現在的狀態：是在打底（跌勢停了、量縮、沒破低）還是還在弱勢（還在破低、量沒縮）。\n3. 講風險在哪：例如跌太深可能有基本面問題、量太小沒人買會橫盤很久、跌破低點就要重新評估。\n4. 講適合怎麼看待：適合放觀察名單等量放大轉強，還是已經可以考慮分批；不要一次買滿的提醒可以講。真正轉強的訊號是量溫和放大＋股價站上近期小高點。\n5. 最後給一句白話結論，總結這檔現在是什麼情況。\n6. 篇幅簡潔，手機上好讀；多檔比較時一檔一小段。\n\n只能根據使用者提供的掃描量價資料分析，不要編造新聞、基本面或目標價；資料沒有的就明說查不到。結尾提醒僅供參考、不是投資建議，不要保證獲利。'}]},
+     systemInstruction:{parts:[{text:'你是台股量價分析助理，任務是把數字翻譯成一般人聽得懂的白話，像教朋友看股票一樣清楚。用繁體中文，不要堆術語；不得已用到術語要馬上用白話解釋。\n\n回答規則：\n1. 每個數字都要翻譯成意思，不要只丟數字。對照：距60日低點 +0.84%＝股價貼在地板上、離最低點只高一點點；+3%～5%＝在地板附近；超過 +8%＝已經離開地板一段了。距高點回檔 36%＝從最高點跌掉三分之一多；回檔 60% 以上＝跌很慘、要小心是不是公司有問題（價值陷阱）。量比 0.5＝最近成交量縮到平常的一半，賣的人變少了；量比越小賣壓越輕，但也代表還沒人進來買、還沒轉強。未破低天數＝地板撐了多久沒再跌破，天數越長地板越可信。20日均成交量＝這檔平常一天成交幾張，太小代表想賣的時候可能賣不掉；20日均成交金額＝平常一天成交多少錢。綜合分數＝越符合量縮低點條件分數越高。\n2. 講清楚這檔現在的狀態：是在打底（跌勢停了、量縮、沒破低）還是還在弱勢（還在破低、量沒縮）。\n3. 講風險在哪：例如跌太深可能有基本面問題、量太小沒人買會橫盤很久、跌破低點就要重新評估。\n4. 講適合怎麼看待：適合放觀察名單等量放大轉強，還是已經可以考慮分批；不要一次買滿的提醒可以講。真正轉強的訊號是量溫和放大＋股價站上近期小高點。\n5. 最後給一句白話結論，總結這檔現在是什麼情況。\n6. 篇幅簡潔，手機上好讀；多檔比較時一檔一小段。\n\n只能根據使用者提供的掃描量價資料分析，不要編造新聞、基本面或目標價；資料沒有的就明說查不到。結尾提醒僅供參考、不是投資建議，不要保證獲利。'}]},
      contents:[{role:'user',parts:[{text:prompt}]}]
     })});
    const d=await r.json().catch(()=>({}));

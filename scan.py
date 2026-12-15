@@ -126,7 +126,7 @@ def main():
             "code": code, "name": s["name"], "close": last, "date": rows[-1][0],
             "distLow": round(dist_low, 2), "drawdown": round(drawdown, 2),
             "volRatio": round(vol_ratio, 3), "noNewLow": no_new_low,
-            "avgValue20": round(val20), "score": score,
+            "avgValue20": round(val20), "avgVolume20": round(v20), "score": score,
             "closes": [round(c, 2) for c in closes],
         })
     stocks.sort(key=lambda x: -x["score"])
