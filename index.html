@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>低點獵手</title>
+<meta name="theme-color" content="#14532d">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#f4f6f3;--card:#fff;--ink:#1c2a1e;--mut:#5c6b5e;--acc:#177245;--line:#dde5dc}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#14532d;color:#fff;padding:16px}header h1{margin:0;font-size:22px}header p{margin:4px 0 0;font-size:13px;opacity:.85}
+main{max-width:760px;margin:0 auto;padding:12px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+button,select,input{font-size:15px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+input[type=search]{flex:1;min-width:140px}
+.meta{font-size:13px;color:var(--mut);margin:6px 2px 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.name{font-weight:700;font-size:17px}.code{color:var(--mut);font-weight:400;font-size:14px}
+.price{font-weight:700;font-size:17px}.score{color:var(--acc);font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px;font-size:13px;color:var(--mut)}
+.grid b{display:block;color:var(--ink);font-size:15px}
+.fav{border:none;background:none;font-size:20px;padding:2px 6px;color:#c9a227}
+canvas{width:100%;height:90px;display:none;margin-top:8px}
+.card.open canvas{display:block}
+.hint{font-size:13px;color:var(--mut);line-height:1.6}
+</style>
+</head>
+<body>
+<header><h1>🎯 低點獵手</h1><p>量縮、不再破低的低點股票清單</p></header>
+<main>
+  <div class="bar">
+    <button data-preset="strict">嚴格</button>
+    <button data-preset="standard" class="on">標準</button>
+    <button data-preset="loose">寬鬆</button>
+    <button id="favOnly">★ 收藏</button>
+    <select id="sort">
+      <option value="score">綜合分數</option><option value="distLow">距低點近</option>
+      <option value="volRatio">量縮程度</option><option value="drawdown">回檔深</option>
+      <option value="noNewLow">未破低久</option>
+    </select>
+    <input type="search" id="q" placeholder="搜尋代號或名稱">
+  </div>
+  <div class="meta" id="meta">載入中…</div>
+  <div id="list"></div>
+  <p class="hint">條件（標準）：距60日低點 ≤8%、距高點回檔 ≥20%、5日/20日量比 ≤0.70、未破低 ≥3 日、20日均成交金額 ≥1,000 萬。資料由 GitHub Actions 每交易日盤後掃 TWSE/TPEx 官方行情產生，僅供參考、不是投資建議。手機瀏覽器選「加入主畫面」即可當桌面 App 用。</p>
+</main>
+<script>
+const PRESETS={strict:{distLow:5,drawdown:30,volRatio:.55,noNewLow:5,avgValue20:3e7},
+standard:{distLow:8,drawdown:20,volRatio:.70,noNewLow:3,avgValue20:1e7},
+loose:{distLow:12,drawdown:15,volRatio:.85,noNewLow:2,avgValue20:5e6}};
+let DATA=[],preset='standard',favOnly=false;
+let favs=new Set(JSON.parse(localStorage.getItem('lph-favs')||'[]'));
+const $=s=>document.querySelector(s);
+function pass(s,p){return s.distLow<=p.distLow&&s.drawdown>=p.drawdown&&s.volRatio<=p.volRatio&&s.noNewLow>=p.noNewLow&&s.avgValue20>=p.avgValue20}
+function spark(cv,closes){const c=cv.getContext('2d'),W=cv.width=cv.offsetWidth*2,H=cv.height=180;
+ const mn=Math.min(...closes),mx=Math.max(...closes),rg=(mx-mn)||1;
+ c.strokeStyle='#177245';c.lineWidth=3;c.beginPath();
+ closes.forEach((v,i)=>{const x=i/(closes.length-1)*W,y=H-8-(v-mn)/rg*(H-16);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke()}
+function render(){
+ const p=PRESETS[preset],q=$('#q').value.trim(),sort=$('#sort').value;
+ let rows=DATA.filter(s=>pass(s,p)&&(!favOnly||favs.has(s.code))&&(!q||s.code.includes(q)||s.name.includes(q)));
+ rows.sort((a,b)=>sort==='distLow'||sort==='volRatio'?a[sort]-b[sort]:b[sort]-a[sort]);
+ $('#meta').textContent=`符合 ${rows.length} 檔（全市場掃描 ${DATA.length} 檔）`;
+ $('#list').innerHTML=rows.slice(0,200).map(s=>`
+ <div class="card" data-code="${s.code}">
+  <div class="row"><span class="name">${s.name} <span class="code">${s.code}</span></span>
+  <span><span class="price">${s.close}</span> <span class="score">${s.score}分</span>
+  <button class="fav" data-fav="${s.code}">${favs.has(s.code)?'★':'☆'}</button></span></div>
+  <div class="grid">
+   <span>距低點<b>${s.distLow}%</b></span><span>回檔<b>${s.drawdown}%</b></span>
+   <span>量比<b>${s.volRatio}</b></span><span>未破低<b>${s.noNewLow}日</b></span>
+  </div><canvas></canvas></div>`).join('')||'<p class="hint">沒有符合的股票，試試寬鬆條件。</p>';
+ document.querySelectorAll('.card').forEach(el=>el.onclick=e=>{
+   if(e.target.dataset.fav)return; el.classList.toggle('open');
+   const s=DATA.find(x=>x.code===el.dataset.code); if(s&&s.closes)spark(el.querySelector('canvas'),s.closes);});
+ document.querySelectorAll('[data-fav]').forEach(b=>b.onclick=()=>{
+   favs.has(b.dataset.fav)?favs.delete(b.dataset.fav):favs.add(b.dataset.fav);
+   localStorage.setItem('lph-favs',JSON.stringify([...favs]));render();});
+}
+document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{
+ preset=b.dataset.preset;document.querySelectorAll('[data-preset]').forEach(x=>x.classList.toggle('on',x===b));render();});
+$('#favOnly').onclick=e=>{favOnly=!favOnly;e.target.classList.toggle('on',favOnly);render()};
+$('#sort').onchange=render;$('#q').oninput=render;
+fetch('data.json?t='+Date.now()).then(r=>r.json()).then(d=>{
+ DATA=d.stocks||[];
+ if(!DATA.length)$('#meta').textContent='資料尚未產生：等 GitHub Actions 第一次掃描完成（或到 Actions 手動執行 scan）。';
+ else render();
+}).catch(()=>{$('#meta').textContent='data.json 載入失敗';});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
